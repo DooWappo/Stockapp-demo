@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stockfacil-demo-v2';
+const CACHE_NAME = 'stockapp-demo-v3';
 const ASSETS = [
   './',
   './index.html',

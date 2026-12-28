@@ -1,5 +1,5 @@
 /* ==========================================================================
-   StockFácil Demo — Diseño móvil moderno (PWA para Android e iPhone/Safari)
+   StockApp — Diseño móvil moderno (PWA para Android e iPhone/Safari)
    ========================================================================== */
 
 :root {
@@ -1900,111 +1900,175 @@ button.metric-card:active {
 }
 
 /* ==========================================================================
-   Ajustes: Separación Cliente vs. Ajustes de desarrollador (Modo Demo)
+   Ajustes: Bloqueo por PIN y Selector de Plantillas integrado
    ========================================================================== */
 
-.settings-group-label {
-  font-size: 0.75rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--slate-500);
-  margin: 4px 4px -4px;
-}
-
-.dev-accordion {
-  margin-top: 8px;
-  background: #ffffff;
-  border: 1px dashed var(--slate-300);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.dev-accordion.is-open {
-  border-style: solid;
-  border-color: var(--indigo-300);
-  box-shadow: var(--shadow-sm);
-}
-
-.dev-toggle {
-  width: 100%;
-  min-height: 58px;
-  padding: 14px 16px;
-  border: none;
-  background: var(--slate-50);
-  color: var(--slate-700);
+.pin-screen {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
+  justify-content: center;
+  padding: 10px 0 18px;
 }
 
-.dev-accordion.is-open .dev-toggle {
+.pin-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--bg-card);
+  border: 1px solid var(--slate-200);
+  border-radius: var(--radius-xl);
+  padding: 26px 22px 24px;
+  box-shadow: var(--shadow-sm);
+  text-align: center;
+}
+
+.pin-lock-badge {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  margin: 0 auto 14px;
   background: var(--slate-900);
   color: #ffffff;
-}
-
-.dev-toggle-left {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  justify-content: center;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
 }
 
-.dev-toggle-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: var(--slate-200);
-  color: var(--slate-700);
+.pin-title {
+  margin: 0 0 6px;
+  font-size: 1.125rem;
+  font-weight: 800;
+  color: var(--slate-900);
+}
+
+.pin-subtitle {
+  margin: 0 0 22px;
+  font-size: 0.85rem;
+  color: var(--slate-500);
+  line-height: 1.4;
+}
+
+.pin-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.pin-dots.is-shake {
+  animation: pinShake 0.36s ease-in-out;
+}
+
+@keyframes pinShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(8px); }
+  60% { transform: translateX(-6px); }
+  80% { transform: translateX(6px); }
+}
+
+.pin-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--slate-300);
+  background: transparent;
+  transition: transform 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.pin-dot.filled {
+  background: var(--indigo-600);
+  border-color: var(--indigo-600);
+  transform: scale(1.12);
+}
+
+.pin-dot.error {
+  background: var(--red-500);
+  border-color: var(--red-500);
+}
+
+.pin-error-msg {
+  min-height: 20px;
+  margin: 0 0 18px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--red-600);
+}
+
+.pin-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 270px;
+  margin: 0 auto;
+}
+
+.pin-key {
+  min-height: 58px;
+  border-radius: 16px;
+  border: 1px solid var(--slate-200);
+  background: var(--slate-50);
+  color: var(--slate-900);
+  font-size: 1.35rem;
+  font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  transition: background-color 0.1s ease, transform 0.08s ease, border-color 0.1s ease;
 }
 
-.dev-accordion.is-open .dev-toggle-icon {
-  background: rgba(99, 102, 241, 0.28);
-  color: #c7d2fe;
+.pin-key:hover {
+  background: #ffffff;
+  border-color: var(--slate-300);
 }
 
-.dev-toggle-title {
-  font-size: 0.92rem;
-  font-weight: 800;
-  line-height: 1.2;
+.pin-key:active {
+  transform: scale(0.93);
+  background: var(--indigo-50);
+  border-color: var(--indigo-300);
+  color: var(--indigo-700);
 }
 
-.dev-toggle-sub {
-  font-size: 0.74rem;
-  color: var(--slate-500);
-  margin-top: 2px;
-}
-
-.dev-accordion.is-open .dev-toggle-sub {
-  color: var(--slate-300);
-}
-
-.dev-chevron {
-  transition: transform 0.2s ease;
-  flex-shrink: 0;
-}
-
-.dev-accordion.is-open .dev-chevron {
-  transform: rotate(180deg);
-}
-
-.dev-panel {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.pin-key-action {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--slate-600);
   background: #ffffff;
 }
 
-.dev-panel[hidden] {
-  display: none;
+.settings-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
+.settings-top-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--slate-900);
+}
+
+.btn-lock-settings {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--slate-200);
+  background: #ffffff;
+  color: var(--slate-700);
+  font-size: 0.78rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-xs);
+}
+
+.btn-lock-settings:hover {
+  background: var(--slate-100);
+  color: var(--slate-900);
 }
 
 .template-grid {
@@ -2094,14 +2158,6 @@ button.metric-card:active {
   color: var(--slate-500);
   margin-top: 2px;
   line-height: 1.3;
-}
-
-.dev-reset-box {
-  padding-top: 14px;
-  border-top: 1px solid var(--slate-200);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 /* ==========================================================================

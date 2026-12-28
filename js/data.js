@@ -6,8 +6,8 @@
   'use strict';
 
   const STORAGE_KEYS = {
-    PRODUCTS: 'stockfacil_demo_products_v2',
-    SETTINGS: 'stockfacil_demo_settings_v2'
+    PRODUCTS: 'stockapp_demo_products_v2',
+    SETTINGS: 'stockapp_demo_settings_v2'
   };
 
   const MOVEMENT_REASONS = ['Venta', 'Reposición', 'Rotura', 'Otro'];
@@ -979,7 +979,7 @@
 
     const groups = groupAlertsBySupplier(alertProducts);
     const lines = [
-      'Pedido de reposición — ' + (businessName || 'StockFácil Demo') + ' (' + today + '):'
+      'Pedido de reposición — ' + (businessName || 'StockApp') + ' (' + today + '):'
     ];
 
     groups.forEach((g) => {

@@ -1,4 +1,4 @@
-﻿# Servidor local ligero para probar StockFácil Demo como PWA en http://localhost:8080
+﻿# Servidor local ligero para probar StockApp como PWA en http://localhost:8080
 # No requiere Node.js ni Python (usa .NET integrado en Windows).
 
 param(
@@ -21,7 +21,7 @@ $MimeTypes = @{
   '.ico'  = 'image/x-icon'
 }
 
-Write-Host "StockFácil Demo disponible en: $Prefix" -ForegroundColor Green
+Write-Host "StockApp disponible en: $Prefix" -ForegroundColor Green
 Write-Host "Pulsa Ctrl+C para detener el servidor." -ForegroundColor Gray
 
 try {

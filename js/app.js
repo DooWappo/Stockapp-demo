@@ -1,13 +1,14 @@
 /**
- * StockFácil Demo — Controlador principal de la PWA
- * Incluye plantillas de negocio (Modo Demo), historial de movimientos,
- * proveedores con pedido directo por WhatsApp y ubicaciones de almacén.
+ * StockApp — Controlador principal de la PWA
+ * Incluye plantillas de negocio, historial de movimientos,
+ * proveedores con pedido directo por WhatsApp, ubicaciones y Ajustes con PIN.
  */
 (function () {
   'use strict';
 
   const { icon } = window.StockIcons;
   const Data = window.StockData;
+  const SETTINGS_PIN = '1234';
 
   const initialSettings = Data.loadSettings();
   const state = {
@@ -16,7 +17,9 @@
     activeTab: 'resumen',
     searchQuery: '',
     selectedCategory: 'Todos',
-    devPanelOpen: false,
+    settingsUnlocked: false,
+    pinBuffer: '',
+    pinError: false,
     modal: null
   };
 
@@ -113,7 +116,7 @@
     const dateStr = new Date().toISOString().slice(0, 10);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'inventario-' + (slug || 'stockfacil') + '-' + dateStr + '.csv';
+    a.download = 'inventario-' + (slug || 'stockapp') + '-' + dateStr + '.csv';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -335,6 +338,11 @@
 
   function switchTab(tab) {
     if (!tab) return;
+    if (tab !== 'ajustes') {
+      state.settingsUnlocked = false;
+      state.pinBuffer = '';
+      state.pinError = false;
+    }
     state.activeTab = tab;
     updateGlobalChrome();
     renderActiveTab();
@@ -754,10 +762,116 @@
   }
 
   /* ========================================================================
-     Pantalla 4 — Ajustes (Cliente + Acordeón Desarrollador / Modo Demo)
+     Pantalla 4 — Ajustes (protegidos con PIN + todas las opciones integradas)
      ======================================================================== */
 
+  function handlePinDigit(digit) {
+    if (state.activeTab !== 'ajustes' || state.settingsUnlocked || state.pinError) return;
+    if (state.pinBuffer.length >= 4) return;
+    state.pinBuffer += String(digit);
+    updatePinDotsUI();
+
+    if (state.pinBuffer.length === 4) {
+      if (state.pinBuffer === SETTINGS_PIN) {
+        state.settingsUnlocked = true;
+        state.pinBuffer = '';
+        state.pinError = false;
+        renderAjustes();
+        showToast('Ajustes desbloqueados');
+      } else {
+        state.pinError = true;
+        updatePinDotsUI();
+        setTimeout(() => {
+          state.pinBuffer = '';
+          state.pinError = false;
+          if (state.activeTab === 'ajustes' && !state.settingsUnlocked) {
+            updatePinDotsUI();
+          }
+        }, 650);
+      }
+    }
+  }
+
+  function handlePinBackspace() {
+    if (state.activeTab !== 'ajustes' || state.settingsUnlocked || state.pinError) return;
+    if (!state.pinBuffer.length) return;
+    state.pinBuffer = state.pinBuffer.slice(0, -1);
+    updatePinDotsUI();
+  }
+
+  function handlePinClear() {
+    if (state.activeTab !== 'ajustes' || state.settingsUnlocked) return;
+    state.pinBuffer = '';
+    state.pinError = false;
+    updatePinDotsUI();
+  }
+
+  function updatePinDotsUI() {
+    const dotsWrap = document.getElementById('pin-dots');
+    const errorEl = document.getElementById('pin-error-msg');
+    if (!dotsWrap) return;
+
+    const dots = dotsWrap.querySelectorAll('.pin-dot');
+    dots.forEach((dot, idx) => {
+      dot.classList.toggle('filled', idx < state.pinBuffer.length && !state.pinError);
+      dot.classList.toggle('error', state.pinError);
+    });
+    dotsWrap.classList.toggle('is-shake', state.pinError);
+    if (errorEl) {
+      errorEl.textContent = state.pinError ? 'PIN incorrecto. Inténtalo de nuevo.' : '';
+    }
+  }
+
+  function renderAjustesPinScreen() {
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    els.mainContent.innerHTML =
+      '<section class="view-section pin-screen">' +
+        '<div class="pin-card">' +
+          '<div class="pin-lock-badge">' + icon('lock', 24) + '</div>' +
+          '<h2 class="pin-title">Acceso restringido a Ajustes</h2>' +
+          '<p class="pin-subtitle">Introduce el PIN de 4 dígitos para configurar StockApp.</p>' +
+          '<div id="pin-dots" class="pin-dots" aria-label="PIN introducido">' +
+            '<span class="pin-dot"></span>' +
+            '<span class="pin-dot"></span>' +
+            '<span class="pin-dot"></span>' +
+            '<span class="pin-dot"></span>' +
+          '</div>' +
+          '<p id="pin-error-msg" class="pin-error-msg" role="alert"></p>' +
+          '<div class="pin-keypad">' +
+            keys
+              .map(
+                (k) =>
+                  '<button type="button" class="pin-key tabular" data-pin-digit="' + k + '">' + k + '</button>'
+              )
+              .join('') +
+            '<button type="button" class="pin-key pin-key-action" id="pin-btn-clear">Borrar</button>' +
+            '<button type="button" class="pin-key tabular" data-pin-digit="0">0</button>' +
+            '<button type="button" class="pin-key pin-key-action" id="pin-btn-back" aria-label="Eliminar último dígito">' +
+              icon('deleteKey', 20) +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</section>';
+
+    els.mainContent.querySelectorAll('[data-pin-digit]').forEach((btn) => {
+      btn.addEventListener('click', () => handlePinDigit(btn.dataset.pinDigit));
+    });
+
+    const clearBtn = document.getElementById('pin-btn-clear');
+    if (clearBtn) clearBtn.addEventListener('click', handlePinClear);
+
+    const backBtn = document.getElementById('pin-btn-back');
+    if (backBtn) backBtn.addEventListener('click', handlePinBackspace);
+
+    updatePinDotsUI();
+  }
+
   function renderAjustes() {
+    if (!state.settingsUnlocked) {
+      renderAjustesPinScreen();
+      return;
+    }
+
     const activeTpl = Data.getTemplate(state.settings.activeTemplate);
     const templatesHtml = Data.TEMPLATE_ORDER.map((id) => {
       const tpl = Data.TEMPLATES[id];
@@ -779,10 +893,15 @@
     els.mainContent.innerHTML =
       '<section class="view-section">' +
         '<div class="settings-stack">' +
-          '<div class="settings-group-label">Ajustes del negocio</div>' +
+          '<div class="settings-top-bar">' +
+            '<h2 class="settings-top-title">Ajustes</h2>' +
+            '<button type="button" id="btn-lock-settings" class="btn-lock-settings">' +
+              icon('lock', 14) + '<span>Bloquear</span>' +
+            '</button>' +
+          '</div>' +
 
           '<div class="settings-card">' +
-            '<h2 class="settings-card-title">' + icon('store', 19) + '<span>Nombre del negocio</span></h2>' +
+            '<h3 class="settings-card-title">' + icon('store', 19) + '<span>Nombre del negocio</span></h3>' +
             '<p class="settings-card-desc">Se muestra al instante en la cabecera y en los pedidos enviados por WhatsApp.</p>' +
             '<div class="field">' +
               '<label for="input-business-name" class="field-label">Nombre visible en la app</label>' +
@@ -791,7 +910,13 @@
           '</div>' +
 
           '<div class="settings-card">' +
-            '<h2 class="settings-card-title">' + icon('fileSpreadsheet', 19) + '<span>Exportar inventario</span></h2>' +
+            '<h3 class="settings-card-title">' + icon('sparkles', 19) + '<span>Plantilla de negocio en 1 clic</span></h3>' +
+            '<p class="settings-card-desc">Cambia catálogo, categorías, ubicaciones, proveedores y alertas al instante según el comercio.</p>' +
+            '<div class="template-grid">' + templatesHtml + '</div>' +
+          '</div>' +
+
+          '<div class="settings-card">' +
+            '<h3 class="settings-card-title">' + icon('fileSpreadsheet', 19) + '<span>Exportar inventario</span></h3>' +
             '<p class="settings-card-desc">Descarga un archivo Excel (.csv) con stock, valoración, ubicaciones, proveedores y teléfonos.</p>' +
             '<button type="button" id="btn-export-csv" class="btn btn-dark btn-full">' +
               icon('download', 18) +
@@ -800,50 +925,35 @@
           '</div>' +
 
           '<div class="settings-card">' +
-            '<h2 class="settings-card-title">' + icon('smartphone', 19) + '<span>Instalar en iPhone y Android</span></h2>' +
-            '<p class="settings-card-desc">Usa StockFácil a pantalla completa como app nativa:</p>' +
+            '<h3 class="settings-card-title">' + icon('rotateCcw', 18) + '<span>Resetear plantilla actual</span></h3>' +
+            '<p class="settings-card-desc">Restaura los productos, el nombre por defecto y el historial inicial de la plantilla activa.</p>' +
+            '<button type="button" id="btn-reset-template" class="btn-discreet">' +
+              icon('rotateCcw', 16) +
+              '<span>Resetear plantilla actual (' + escapeHtml(activeTpl.label) + ')</span>' +
+            '</button>' +
+          '</div>' +
+
+          '<div class="settings-card">' +
+            '<h3 class="settings-card-title">' + icon('smartphone', 19) + '<span>Instalar en iPhone y Android</span></h3>' +
+            '<p class="settings-card-desc">Usa StockApp a pantalla completa como app nativa:</p>' +
             '<ul class="pwa-tip-list">' +
               '<li><strong>iPhone (Safari):</strong> pulsa <em>Compartir</em> → <em>«Añadir a pantalla de inicio»</em>.</li>' +
               '<li><strong>Android (Chrome):</strong> menú superior → <em>«Instalar aplicación»</em>.</li>' +
             '</ul>' +
           '</div>' +
-
-          '<div class="settings-group-label" style="margin-top:12px;">Zona comercial / demostración</div>' +
-
-          '<div class="dev-accordion' + (state.devPanelOpen ? ' is-open' : '') + '" id="dev-accordion">' +
-            '<button type="button" id="btn-toggle-dev" class="dev-toggle" aria-expanded="' + (state.devPanelOpen ? 'true' : 'false') + '">' +
-              '<div class="dev-toggle-left">' +
-                '<span class="dev-toggle-icon">' + icon(state.devPanelOpen ? 'code' : 'lock', 18) + '</span>' +
-                '<div>' +
-                  '<div class="dev-toggle-title">Ajustes de desarrollador (Modo Demo)</div>' +
-                  '<div class="dev-toggle-sub">' +
-                    (state.devPanelOpen
-                      ? 'Plantilla actual: ' + escapeHtml(activeTpl.label)
-                      : 'Colapsado para evitar toques accidentales del cliente') +
-                  '</div>' +
-                '</div>' +
-              '</div>' +
-              '<span class="dev-chevron">' + icon('chevronDown', 20) + '</span>' +
-            '</button>' +
-
-            '<div class="dev-panel" id="dev-panel"' + (state.devPanelOpen ? '' : ' hidden') + '>' +
-              '<div>' +
-                '<h3 class="settings-card-title" style="margin-bottom:4px;">' + icon('sparkles', 17) + '<span>Plantilla de negocio en 1 clic</span></h3>' +
-                '<p class="settings-card-desc" style="margin-bottom:12px;">Cambia catálogo, categorías, ubicaciones, proveedores y alertas al instante según el comercio que visites.</p>' +
-                '<div class="template-grid">' + templatesHtml + '</div>' +
-              '</div>' +
-
-              '<div class="dev-reset-box">' +
-                '<button type="button" id="btn-reset-template" class="btn-discreet">' +
-                  icon('rotateCcw', 16) +
-                  '<span>Resetear plantilla actual (' + escapeHtml(activeTpl.label) + ')</span>' +
-                '</button>' +
-                '<span class="field-hint" style="text-align:center;">Restaura los productos y el historial inicial de esta plantilla.</span>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
         '</div>' +
       '</section>';
+
+    const lockBtn = document.getElementById('btn-lock-settings');
+    if (lockBtn) {
+      lockBtn.addEventListener('click', () => {
+        state.settingsUnlocked = false;
+        state.pinBuffer = '';
+        state.pinError = false;
+        renderAjustes();
+        showToast('Ajustes bloqueados', 'info');
+      });
+    }
 
     const inputName = document.getElementById('input-business-name');
     if (inputName) {
@@ -855,14 +965,6 @@
     const exportBtn = document.getElementById('btn-export-csv');
     if (exportBtn) {
       exportBtn.addEventListener('click', downloadInventoryCsv);
-    }
-
-    const devToggle = document.getElementById('btn-toggle-dev');
-    if (devToggle) {
-      devToggle.addEventListener('click', () => {
-        state.devPanelOpen = !state.devPanelOpen;
-        renderAjustes();
-      });
     }
 
     document.querySelectorAll('[data-select-template]').forEach((btn) => {
@@ -1395,6 +1497,19 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !els.modalRoot.hidden) {
         closeModal();
+        return;
+      }
+      if (state.activeTab === 'ajustes' && !state.settingsUnlocked && els.modalRoot.hidden) {
+        if (/^[0-9]$/.test(e.key)) {
+          e.preventDefault();
+          handlePinDigit(e.key);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          handlePinBackspace();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          handlePinClear();
+        }
       }
     });
   }

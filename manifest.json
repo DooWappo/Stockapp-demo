@@ -1,6 +1,6 @@
 {
-  "name": "StockFácil Demo",
-  "short_name": "StockFácil",
+  "name": "StockApp",
+  "short_name": "StockApp",
   "description": "Control de inventario y alertas de stock mínimo para pymes y comercios locales.",
   "lang": "es-ES",
   "start_url": "./index.html",
