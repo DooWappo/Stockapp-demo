@@ -1,0 +1,9 @@
+# Scripts locales solo para Windows (no necesarios en Vercel)
+iniciar-demo.bat
+iniciar-demo.ps1
+
+# Archivos del sistema / editor
+.DS_Store
+Thumbs.db
+.git
+.gitignore
