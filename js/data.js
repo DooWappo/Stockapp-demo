@@ -1051,6 +1051,321 @@
     return (prefix || 'prod') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
   }
 
+  /* ========================================================================
+     Importador inteligente de archivos CSV / Excel
+     ======================================================================== */
+
+  function normalizeHeader(str) {
+    return String(str || '')
+      .replace(/^\uFEFF/, '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function detectCsvDelimiter(text) {
+    const firstLine = (text.split(/\r\n|\n|\r/).find((l) => l.trim().length > 0) || '');
+    let inQuotes = false;
+    const counts = { ';': 0, ',': 0, '\t': 0 };
+    for (let i = 0; i < firstLine.length; i++) {
+      const ch = firstLine[i];
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+      } else if (!inQuotes && counts[ch] !== undefined) {
+        counts[ch]++;
+      }
+    }
+    if (counts[';'] >= counts[','] && counts[';'] >= counts['\t'] && counts[';'] > 0) return ';';
+    if (counts['\t'] > counts[','] && counts['\t'] > 0) return '\t';
+    return ',';
+  }
+
+  function parseCsvRows(text, delimiter) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    const clean = String(text || '').replace(/^\uFEFF/, '');
+
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      const next = clean[i + 1];
+
+      if (inQuotes) {
+        if (ch === '"' && next === '"') {
+          field += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === delimiter) {
+          row.push(field.trim());
+          field = '';
+        } else if (ch === '\r' && next === '\n') {
+          row.push(field.trim());
+          rows.push(row);
+          row = [];
+          field = '';
+          i++;
+        } else if (ch === '\n' || ch === '\r') {
+          row.push(field.trim());
+          rows.push(row);
+          row = [];
+          field = '';
+        } else {
+          field += ch;
+        }
+      }
+    }
+
+    if (field.length > 0 || row.length > 0) {
+      row.push(field.trim());
+      rows.push(row);
+    }
+
+    return rows.filter((r) => r.some((cell) => cell !== ''));
+  }
+
+  function parseLocaleNumber(raw, fallback) {
+    if (raw == null || raw === '') return fallback;
+    let s = String(raw)
+      .replace(/[€$£\s]/g, '')
+      .replace(/eur|uds|ud|unid|unidades|pcs/gi, '')
+      .trim();
+    if (!s) return fallback;
+
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    if (lastComma !== -1 && lastDot !== -1) {
+      if (lastComma > lastDot) {
+        s = s.replace(/\./g, '').replace(',', '.');
+      } else {
+        s = s.replace(/,/g, '');
+      }
+    } else if (lastComma !== -1) {
+      s = s.replace(',', '.');
+    }
+
+    const num = parseFloat(s);
+    return Number.isFinite(num) ? Math.max(0, num) : fallback;
+  }
+
+  function detectColumnMap(headers) {
+    const norm = headers.map(normalizeHeader);
+    const map = {};
+
+    const rules = [
+      {
+        field: 'sku',
+        exact: ['sku', 'codigo', 'cod', 'ref', 'referencia', 'ean', 'codigo barras', 'barcode', 'id'],
+        includes: ['sku', 'codigo', 'referencia', 'barcode', 'ean']
+      },
+      {
+        field: 'nombre',
+        exact: ['producto', 'nombre', 'nombre producto', 'articulo', 'descripcion', 'item', 'product', 'name', 'titulo'],
+        includes: ['producto', 'nombre', 'articul', 'descrip', 'name', 'item']
+      },
+      {
+        field: 'categoria',
+        exact: ['categoria', 'familia', 'seccion', 'tipo', 'grupo', 'departamento', 'category'],
+        includes: ['categ', 'famil', 'secci', 'depart', 'grupo']
+      },
+      {
+        field: 'ubicacion',
+        exact: ['ubicacion', 'pasillo', 'estanteria', 'almacen', 'zona', 'lugar', 'location', 'localizacion'],
+        includes: ['ubicac', 'pasillo', 'estanter', 'almacen', 'locat', 'zona']
+      },
+      {
+        field: 'stockMinimo',
+        exact: ['stock minimo', 'minimo', 'min', 'alerta', 'stock min', 'min stock', 'punto pedido'],
+        includes: ['minim', 'min stock', 'stock min', 'alerta', 'reposic']
+      },
+      {
+        field: 'stock',
+        exact: ['stock actual', 'stock', 'cantidad', 'unidades', 'existencias', 'uds', 'qty', 'quantity', 'disponible'],
+        includes: ['stock', 'cantid', 'unidad', 'existen', 'qty', 'disponib']
+      },
+      {
+        field: 'precioCoste',
+        exact: ['precio coste', 'precio de coste', 'coste', 'costo', 'precio', 'pvp', 'precio unitario', 'price', 'cost', 'tarifa'],
+        includes: ['coste', 'costo', 'precio', 'price', 'cost', 'tarifa', 'pvp']
+      },
+      {
+        field: 'proveedor',
+        exact: ['proveedor', 'distribuidor', 'fabricante', 'marca', 'supplier', 'vendor'],
+        includes: ['proveed', 'distrib', 'fabric', 'suppl', 'vendor']
+      },
+      {
+        field: 'telefonoProveedor',
+        exact: ['telefono', 'tel', 'tlf', 'movil', 'whatsapp', 'telefono proveedor', 'phone', 'contacto'],
+        includes: ['telef', 'whatsapp', 'movil', 'phone', 'tlf']
+      },
+      {
+        field: 'notas',
+        exact: ['notas', 'nota', 'observaciones', 'comentarios', 'detalle', 'notes'],
+        includes: ['nota', 'observ', 'coment', 'detall']
+      }
+    ];
+
+    const usedCols = new Set();
+
+    // Primera pasada: coincidencias exactas
+    rules.forEach((rule) => {
+      for (let i = 0; i < norm.length; i++) {
+        if (usedCols.has(i)) continue;
+        if (rule.exact.includes(norm[i])) {
+          map[rule.field] = i;
+          usedCols.add(i);
+          break;
+        }
+      }
+    });
+
+    // Segunda pasada: coincidencias parciales (evitando confundir "valor en stock" con stock o precio)
+    rules.forEach((rule) => {
+      if (map[rule.field] !== undefined) return;
+      for (let i = 0; i < norm.length; i++) {
+        if (usedCols.has(i)) continue;
+        const h = norm[i];
+        if (h.includes('valor') && (rule.field === 'stock' || rule.field === 'precioCoste')) continue;
+        if (rule.includes.some((kw) => h.includes(kw))) {
+          map[rule.field] = i;
+          usedCols.add(i);
+          break;
+        }
+      }
+    });
+
+    return map;
+  }
+
+  function parseAndAdaptCsv(text) {
+    const delimiter = detectCsvDelimiter(text);
+    const rows = parseCsvRows(text, delimiter);
+    if (!rows.length) {
+      return { error: 'El archivo CSV está vacío.' };
+    }
+
+    let colMap = detectColumnMap(rows[0]);
+    const matchedFields = Object.keys(colMap);
+    let dataRows = rows.slice(1);
+    let hasHeader = matchedFields.length > 0;
+
+    // Si no se detectó ninguna cabecera reconocible, tratar todas las filas como datos
+    if (!hasHeader) {
+      dataRows = rows;
+      colMap = { nombre: 0 };
+      if (rows[0].length >= 2) colMap.stock = 1;
+      if (rows[0].length >= 3) colMap.precioCoste = 2;
+      if (rows[0].length >= 4) colMap.categoria = 3;
+    } else if (colMap.nombre === undefined) {
+      // Buscar primera columna libre para el nombre del producto
+      const used = new Set(Object.values(colMap));
+      for (let i = 0; i < rows[0].length; i++) {
+        if (!used.has(i)) {
+          colMap.nombre = i;
+          break;
+        }
+      }
+      if (colMap.nombre === undefined && colMap.sku !== undefined) {
+        colMap.nombre = colMap.sku;
+      }
+    }
+
+    const now = Date.now();
+    const products = [];
+    const categoriesSet = new Set();
+    let skipped = 0;
+
+    dataRows.forEach((r, idx) => {
+      const getVal = (field) => {
+        const i = colMap[field];
+        return i !== undefined && r[i] != null ? String(r[i]).trim() : '';
+      };
+
+      const nombre = getVal('nombre') || getVal('sku');
+      if (!nombre) {
+        skipped++;
+        return;
+      }
+
+      const rawSku = getVal('sku');
+      const sku = rawSku
+        ? rawSku.toUpperCase()
+        : 'IMP-' + String(idx + 1).padStart(3, '0');
+
+      const categoria = getVal('categoria') || 'General';
+      categoriesSet.add(categoria);
+
+      const stockVal = Math.round(parseLocaleNumber(getVal('stock'), 0));
+      const hasMinCol = colMap.stockMinimo !== undefined && getVal('stockMinimo') !== '';
+      const minVal = hasMinCol
+        ? Math.round(parseLocaleNumber(getVal('stockMinimo'), 5))
+        : 5;
+      const precioVal = Math.round(parseLocaleNumber(getVal('precioCoste'), 0) * 100) / 100;
+
+      const product = {
+        id: generateId('csv') + '-' + idx,
+        nombre: nombre.slice(0, 80),
+        sku: sku.slice(0, 24),
+        categoria: categoria.slice(0, 40),
+        ubicacion: getVal('ubicacion').slice(0, 60),
+        stock: stockVal,
+        stockMinimo: minVal,
+        precioCoste: precioVal,
+        proveedor: getVal('proveedor').slice(0, 60),
+        telefonoProveedor: sanitizePhone(getVal('telefonoProveedor')),
+        notas: getVal('notas').slice(0, 220),
+        movimientos: [
+          {
+            id: generateId('mov') + '-' + idx,
+            timestamp: now,
+            delta: stockVal,
+            stockResultante: stockVal,
+            motivo: 'Importación CSV'
+          }
+        ]
+      };
+
+      products.push(product);
+    });
+
+    if (!products.length) {
+      return {
+        error: 'No se encontraron filas de productos válidas en el archivo CSV.'
+      };
+    }
+
+    return {
+      products,
+      categories: Array.from(categoriesSet),
+      delimiter,
+      matchedFields: Object.keys(colMap),
+      skipped,
+      hasHeader
+    };
+  }
+
+  function decodeCsvArrayBuffer(buffer) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    } catch (_) {
+      try {
+        return new TextDecoder('windows-1252').decode(buffer);
+      } catch (__) {
+        return new TextDecoder('utf-8').decode(buffer);
+      }
+    }
+  }
+
   global.StockData = {
     TEMPLATES,
     TEMPLATE_ORDER,
@@ -1074,6 +1389,8 @@
     formatMovementTime,
     formatOrderListText,
     buildInventoryCsv,
+    parseAndAdaptCsv,
+    decodeCsvArrayBuffer,
     generateId
   };
 })(window);

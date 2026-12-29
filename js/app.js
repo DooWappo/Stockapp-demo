@@ -20,6 +20,8 @@
     settingsUnlocked: false,
     pinBuffer: '',
     pinError: false,
+    csvPreview: null,
+    csvError: '',
     modal: null
   };
 
@@ -304,6 +306,105 @@
     updateGlobalChrome();
     renderActiveTab();
     showToast('Plantilla «' + restored.template.label + '» restaurada al estado inicial');
+  }
+
+  function readFileAsArrayBuffer(file) {
+    if (file && typeof file.arrayBuffer === 'function') {
+      return file.arrayBuffer();
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  async function handleCsvFileSelected(file) {
+    if (!file) return;
+    state.csvError = '';
+    try {
+      const buffer = await readFileAsArrayBuffer(file);
+      const text = Data.decodeCsvArrayBuffer(buffer);
+      const result = Data.parseAndAdaptCsv(text);
+      if (result.error) {
+        state.csvPreview = null;
+        state.csvError = result.error;
+      } else {
+        state.csvPreview = {
+          fileName: file.name || 'archivo.csv',
+          result,
+          mode: 'replace'
+        };
+      }
+    } catch (_) {
+      state.csvPreview = null;
+      state.csvError = 'No se pudo leer el archivo seleccionado. Comprueba que sea un CSV válido.';
+    }
+    renderExtras();
+  }
+
+  function applyImportedCsv() {
+    if (!state.csvPreview || !state.csvPreview.result) return;
+    const { result, mode } = state.csvPreview;
+    const incoming = result.products;
+
+    if (mode === 'replace') {
+      state.products = incoming.map((p) => Object.assign({}, p));
+      state.settings.categories = result.categories.length ? result.categories.slice() : ['General'];
+      Data.saveSettings(state.settings);
+      state.selectedCategory = 'Todos';
+      state.searchQuery = '';
+      state.csvPreview = null;
+      state.csvError = '';
+      persistProducts();
+      switchTab('inventario');
+      showToast(incoming.length + ' productos importados desde el CSV');
+      return;
+    }
+
+    // Modo combinar / añadir al inventario actual
+    let added = 0;
+    let updated = 0;
+    const cats = new Set(getActiveCategories());
+
+    incoming.forEach((imp) => {
+      if (imp.categoria) cats.add(imp.categoria);
+      const existing = state.products.find(
+        (p) =>
+          (imp.sku && p.sku && p.sku.toLowerCase() === imp.sku.toLowerCase()) ||
+          (p.nombre && imp.nombre && p.nombre.toLowerCase() === imp.nombre.toLowerCase())
+      );
+
+      if (existing) {
+        const prevStock = Number(existing.stock) || 0;
+        const diff = imp.stock - prevStock;
+        existing.nombre = imp.nombre || existing.nombre;
+        existing.categoria = imp.categoria || existing.categoria;
+        if (imp.ubicacion) existing.ubicacion = imp.ubicacion;
+        existing.stock = imp.stock;
+        existing.stockMinimo = imp.stockMinimo;
+        if (imp.precioCoste > 0) existing.precioCoste = imp.precioCoste;
+        if (imp.proveedor) existing.proveedor = imp.proveedor;
+        if (imp.telefonoProveedor) existing.telefonoProveedor = imp.telefonoProveedor;
+        if (imp.notas) existing.notas = imp.notas;
+        if (diff !== 0) {
+          logMovement(existing, diff, 'Importación CSV');
+        }
+        updated++;
+      } else {
+        state.products.unshift(Object.assign({}, imp));
+        added++;
+      }
+    });
+
+    state.settings.categories = Array.from(cats);
+    Data.saveSettings(state.settings);
+    state.csvPreview = null;
+    state.csvError = '';
+    persistProducts();
+    switchTab('inventario');
+    showToast('CSV combinado: ' + added + ' nuevos, ' + updated + ' actualizados');
   }
 
   /* ========================================================================
@@ -762,7 +863,193 @@
   }
 
   /* ========================================================================
-     Pantalla 4 — Ajustes (protegidos con PIN + todas las opciones integradas)
+     Pantalla 4 — Extras (Importar CSV con adaptación automática + Exportar CSV)
+     ======================================================================== */
+
+  const FIELD_LABELS_ES = {
+    nombre: 'Producto',
+    sku: 'SKU',
+    categoria: 'Categoría',
+    ubicacion: 'Ubicación',
+    stock: 'Stock',
+    stockMinimo: 'Mínimo',
+    precioCoste: 'Precio',
+    proveedor: 'Proveedor',
+    telefonoProveedor: 'Teléfono',
+    notas: 'Notas'
+  };
+
+  function renderExtras() {
+    const preview = state.csvPreview;
+    let previewHtml = '';
+
+    if (state.csvError) {
+      previewHtml =
+        '<div class="csv-error-box" role="alert">' + escapeHtml(state.csvError) + '</div>';
+    } else if (preview && preview.result) {
+      const res = preview.result;
+      const alertCount = Data.getAlertProducts(res.products).length;
+      const delimName = res.delimiter === ';' ? 'punto y coma (;)' : res.delimiter === '\t' ? 'tabulación' : 'coma (,)';
+      const fieldPills = res.matchedFields
+        .map((f) => '<span class="csv-meta-pill">' + escapeHtml(FIELD_LABELS_ES[f] || f) + '</span>')
+        .join('');
+      const sampleHtml = res.products
+        .slice(0, 3)
+        .map((p) => {
+          const st = Data.getStockStatus(p);
+          return (
+            '<div class="csv-sample-item">' +
+              '<div style="min-width:0;flex:1;">' +
+                '<div class="csv-sample-name">' + escapeHtml(p.nombre) + '</div>' +
+                '<div class="csv-sample-meta">' +
+                  escapeHtml(p.sku) + ' · ' + escapeHtml(p.categoria) +
+                  (p.ubicacion ? ' · ' + escapeHtml(p.ubicacion) : '') +
+                '</div>' +
+              '</div>' +
+              '<div class="csv-sample-stock tabular">' +
+                '<div>' + p.stock + ' uds</div>' +
+                '<span class="badge ' + st.badgeClass + '" style="margin-top:3px;">' + st.label + '</span>' +
+              '</div>' +
+            '</div>'
+          );
+        })
+        .join('');
+
+      previewHtml =
+        '<div class="csv-preview-box">' +
+          '<div class="csv-preview-head">' +
+            '<div>' +
+              '<div class="csv-preview-file">' + escapeHtml(preview.fileName) + '</div>' +
+              '<div class="csv-preview-stats tabular">' +
+                '<strong>' + res.products.length + ' productos</strong> adaptados · ' +
+                res.categories.length + (res.categories.length === 1 ? ' categoría' : ' categorías') +
+                (alertCount > 0 ? ' · ' + alertCount + ' alertas' : '') +
+                ' · Separador: ' + delimName +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div>' +
+            '<div class="field-hint" style="margin-bottom:6px;font-weight:700;">Columnas detectadas automáticamente:</div>' +
+            '<div class="csv-chips-row">' + fieldPills + '</div>' +
+          '</div>' +
+
+          '<div class="csv-sample-list">' +
+            sampleHtml +
+            (res.products.length > 3
+              ? '<div class="field-hint" style="text-align:center;">… y ' + (res.products.length - 3) + ' productos más listos para importar</div>'
+              : '') +
+          '</div>' +
+
+          '<div>' +
+            '<div class="field-hint" style="margin-bottom:6px;font-weight:700;">¿Cómo quieres importar los datos?</div>' +
+            '<div class="csv-mode-grid">' +
+              '<button type="button" class="csv-mode-btn' + (preview.mode === 'replace' ? ' active' : '') + '" data-csv-mode="replace">Reemplazar inventario</button>' +
+              '<button type="button" class="csv-mode-btn' + (preview.mode === 'merge' ? ' active' : '') + '" data-csv-mode="merge">Añadir y combinar</button>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="csv-action-row">' +
+            '<button type="button" id="btn-cancel-csv" class="btn btn-secondary">Cancelar</button>' +
+            '<button type="button" id="btn-confirm-csv" class="btn btn-primary">' +
+              icon('check', 18) + '<span>Importar ' + res.products.length + '</span>' +
+            '</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    els.mainContent.innerHTML =
+      '<section class="view-section">' +
+        '<div class="settings-stack">' +
+          '<div class="settings-top-bar">' +
+            '<h2 class="settings-top-title">Extras</h2>' +
+          '</div>' +
+
+          '<div class="settings-card">' +
+            '<h3 class="settings-card-title">' + icon('upload', 19) + '<span>Subir inventario desde Excel (CSV)</span></h3>' +
+            '<p class="settings-card-desc">Importa cualquier archivo <strong>.csv</strong> de Excel o Google Sheets. StockApp detecta automáticamente las columnas (producto, SKU, categoría, stock, mínimo, precio, ubicación, proveedor y teléfono) y adapta tus filtros.</p>' +
+
+            '<label for="csv-file-input" id="csv-dropzone" class="csv-dropzone">' +
+              '<input id="csv-file-input" class="csv-file-input" type="file" accept=".csv,text/csv,application/vnd.ms-excel,text/plain">' +
+              '<span class="csv-dropzone-icon">' + icon('upload', 22) + '</span>' +
+              '<span class="csv-dropzone-title">Pulsa para elegir un archivo .CSV</span>' +
+              '<span class="csv-dropzone-sub">O arrastra tu hoja CSV aquí · Compatible con separador «;» o «,» y tildes de Excel</span>' +
+            '</label>' +
+
+            previewHtml +
+          '</div>' +
+
+          '<div class="settings-card">' +
+            '<h3 class="settings-card-title">' + icon('fileSpreadsheet', 19) + '<span>Exportar inventario a Excel (CSV)</span></h3>' +
+            '<p class="settings-card-desc">Genera y descarga un archivo Excel (.csv) con todos tus productos, stock actual, valoración, ubicaciones, proveedores y teléfonos.</p>' +
+            '<button type="button" id="btn-export-csv" class="btn btn-dark btn-full">' +
+              icon('download', 18) +
+              '<span>Generar y descargar CSV (Excel)</span>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</section>';
+
+    const fileInput = document.getElementById('csv-file-input');
+    const dropzone = document.getElementById('csv-dropzone');
+
+    if (fileInput) {
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) handleCsvFileSelected(file);
+        e.target.value = '';
+      });
+    }
+
+    if (dropzone) {
+      ['dragenter', 'dragover'].forEach((evt) => {
+        dropzone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropzone.classList.add('is-dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach((evt) => {
+        dropzone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dropzone.classList.remove('is-dragover');
+        });
+      });
+      dropzone.addEventListener('drop', (e) => {
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handleCsvFileSelected(file);
+      });
+    }
+
+    document.querySelectorAll('[data-csv-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!state.csvPreview) return;
+        state.csvPreview.mode = btn.dataset.csvMode;
+        renderExtras();
+      });
+    });
+
+    const cancelCsvBtn = document.getElementById('btn-cancel-csv');
+    if (cancelCsvBtn) {
+      cancelCsvBtn.addEventListener('click', () => {
+        state.csvPreview = null;
+        state.csvError = '';
+        renderExtras();
+      });
+    }
+
+    const confirmCsvBtn = document.getElementById('btn-confirm-csv');
+    if (confirmCsvBtn) {
+      confirmCsvBtn.addEventListener('click', applyImportedCsv);
+    }
+
+    const exportBtn = document.getElementById('btn-export-csv');
+    if (exportBtn) {
+      exportBtn.addEventListener('click', downloadInventoryCsv);
+    }
+  }
+
+  /* ========================================================================
+     Pantalla 5 — Ajustes (protegidos con PIN + todas las opciones integradas)
      ======================================================================== */
 
   function handlePinDigit(digit) {
@@ -916,15 +1203,6 @@
           '</div>' +
 
           '<div class="settings-card">' +
-            '<h3 class="settings-card-title">' + icon('fileSpreadsheet', 19) + '<span>Exportar inventario</span></h3>' +
-            '<p class="settings-card-desc">Descarga un archivo Excel (.csv) con stock, valoración, ubicaciones, proveedores y teléfonos.</p>' +
-            '<button type="button" id="btn-export-csv" class="btn btn-dark btn-full">' +
-              icon('download', 18) +
-              '<span>Exportar inventario a Excel (CSV)</span>' +
-            '</button>' +
-          '</div>' +
-
-          '<div class="settings-card">' +
             '<h3 class="settings-card-title">' + icon('rotateCcw', 18) + '<span>Resetear plantilla actual</span></h3>' +
             '<p class="settings-card-desc">Restaura los productos, el nombre por defecto y el historial inicial de la plantilla activa.</p>' +
             '<button type="button" id="btn-reset-template" class="btn-discreet">' +
@@ -962,11 +1240,6 @@
       });
     }
 
-    const exportBtn = document.getElementById('btn-export-csv');
-    if (exportBtn) {
-      exportBtn.addEventListener('click', downloadInventoryCsv);
-    }
-
     document.querySelectorAll('[data-select-template]').forEach((btn) => {
       btn.addEventListener('click', () => {
         handleSelectTemplate(btn.dataset.selectTemplate);
@@ -986,6 +1259,9 @@
         break;
       case 'alertas':
         renderAlertas();
+        break;
+      case 'extras':
+        renderExtras();
         break;
       case 'ajustes':
         renderAjustes();

@@ -1202,7 +1202,7 @@ button.metric-card:active {
   margin: 0 auto;
   height: var(--nav-height);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
 }
 
 .nav-item {
@@ -1250,9 +1250,10 @@ button.metric-card:active {
 }
 
 .nav-label {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.005em;
+  white-space: nowrap;
 }
 
 .nav-badge {
@@ -2158,6 +2159,198 @@ button.metric-card:active {
   color: var(--slate-500);
   margin-top: 2px;
   line-height: 1.3;
+}
+
+/* ==========================================================================
+   Pantalla Extras — Importar y Exportar CSV (Excel)
+   ========================================================================== */
+
+.csv-dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 24px 16px;
+  border-radius: 16px;
+  border: 2px dashed var(--indigo-300);
+  background: linear-gradient(180deg, var(--indigo-50) 0%, #ffffff 100%);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.csv-dropzone:hover,
+.csv-dropzone.is-dragover {
+  border-color: var(--indigo-600);
+  background: var(--indigo-50);
+}
+
+.csv-dropzone:active {
+  transform: scale(0.99);
+}
+
+.csv-dropzone-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--indigo-600);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 14px rgba(79, 70, 229, 0.25);
+}
+
+.csv-dropzone-title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--slate-900);
+}
+
+.csv-dropzone-sub {
+  font-size: 0.78rem;
+  color: var(--slate-500);
+  line-height: 1.4;
+  max-width: 340px;
+}
+
+.csv-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.csv-error-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--red-50);
+  border: 1px solid #fecaca;
+  color: var(--red-700);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.csv-preview-box {
+  margin-top: 14px;
+  padding: 15px;
+  border-radius: 16px;
+  background: var(--slate-50);
+  border: 1px solid var(--slate-200);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.csv-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.csv-preview-file {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--slate-900);
+  word-break: break-word;
+}
+
+.csv-preview-stats {
+  font-size: 0.78rem;
+  color: var(--slate-600);
+  margin-top: 2px;
+}
+
+.csv-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.csv-meta-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--slate-200);
+  color: var(--slate-700);
+}
+
+.csv-sample-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.csv-sample-item {
+  background: #ffffff;
+  border: 1px solid var(--slate-200);
+  border-radius: 11px;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.81rem;
+}
+
+.csv-sample-name {
+  font-weight: 700;
+  color: var(--slate-900);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csv-sample-meta {
+  font-size: 0.73rem;
+  color: var(--slate-500);
+  margin-top: 2px;
+}
+
+.csv-sample-stock {
+  flex-shrink: 0;
+  text-align: right;
+  font-weight: 800;
+  color: var(--slate-800);
+}
+
+.csv-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.csv-mode-btn {
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1.5px solid var(--slate-200);
+  background: #ffffff;
+  color: var(--slate-700);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.csv-mode-btn.active {
+  border-color: var(--indigo-600);
+  background: var(--indigo-50);
+  color: var(--indigo-700);
+}
+
+.csv-action-row {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 8px;
 }
 
 /* ==========================================================================
