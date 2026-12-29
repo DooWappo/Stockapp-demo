@@ -30,14 +30,23 @@
   let activeScanner = null;
   let scannerLock = false;
 
+  const TAB_TITLES = {
+    resumen: 'Resumen',
+    inventario: 'Inventario',
+    alertas: 'Alertas',
+    extras: 'Extras',
+    ajustes: 'Ajustes'
+  };
+
   const els = {
     headerBusinessName: document.getElementById('header-business-name'),
+    headerViewSubtitle: document.getElementById('header-view-subtitle'),
+    sidebarBusinessName: document.getElementById('sidebar-business-name'),
     headerAddBtn: document.getElementById('header-add-btn'),
     offlineBanner: document.getElementById('offline-banner'),
     mainContent: document.getElementById('main-content'),
-    fabBtn: document.getElementById('fab-new-product'),
     navItems: Array.from(document.querySelectorAll('.nav-item')),
-    navAlertBadge: document.getElementById('nav-alert-badge'),
+    alertBadges: Array.from(document.querySelectorAll('[data-alert-badge]')),
     modalRoot: document.getElementById('modal-root'),
     toastContainer: document.getElementById('toast-container')
   };
@@ -321,6 +330,9 @@
     state.settings.businessName = clean || tpl.businessName;
     Data.saveSettings(state.settings);
     els.headerBusinessName.textContent = state.settings.businessName;
+    if (els.sidebarBusinessName) {
+      els.sidebarBusinessName.textContent = state.settings.businessName;
+    }
   }
 
   function toggleTrackExpiry(enabled) {
@@ -484,15 +496,25 @@
 
   function updateGlobalChrome() {
     const tpl = Data.getTemplate(state.settings.activeTemplate);
-    els.headerBusinessName.textContent = state.settings.businessName || tpl.businessName;
+    const bizName = state.settings.businessName || tpl.businessName;
+    els.headerBusinessName.textContent = bizName;
+    if (els.sidebarBusinessName) {
+      els.sidebarBusinessName.textContent = bizName;
+    }
+    if (els.headerViewSubtitle) {
+      els.headerViewSubtitle.textContent = 'StockApp · ' + (TAB_TITLES[state.activeTab] || 'Resumen');
+    }
 
     const totalAlerts = getTotalAlertCount();
-    if (totalAlerts > 0) {
-      els.navAlertBadge.textContent = totalAlerts > 99 ? '99+' : String(totalAlerts);
-      els.navAlertBadge.hidden = false;
-    } else {
-      els.navAlertBadge.hidden = true;
-    }
+    const badgeText = totalAlerts > 99 ? '99+' : String(totalAlerts);
+    els.alertBadges.forEach((badge) => {
+      if (totalAlerts > 0) {
+        badge.textContent = badgeText;
+        badge.hidden = false;
+      } else {
+        badge.hidden = true;
+      }
+    });
 
     els.navItems.forEach((btn) => {
       const isActive = btn.dataset.tab === state.activeTab;
@@ -503,9 +525,6 @@
         btn.removeAttribute('aria-current');
       }
     });
-
-    const showFab = state.activeTab === 'resumen' || state.activeTab === 'inventario';
-    els.fabBtn.classList.toggle('is-hidden', !showFab);
   }
 
   function switchTab(tab) {
@@ -651,10 +670,13 @@
   function buildProductCardsHtml(list) {
     if (!list.length) {
       return (
-        '<div class="empty-state">' +
+        '<div class="empty-state" style="grid-column:1 / -1;">' +
           '<div class="empty-icon neutral">' + icon('search', 22) + '</div>' +
           '<h3 class="empty-title">No se han encontrado productos</h3>' +
-          '<p class="empty-desc">Prueba a buscar por nombre, SKU, ubicación o proveedor, o escanea su código.</p>' +
+          '<p class="empty-desc">Prueba con otro nombre, SKU, ubicación o proveedor, o añade uno nuevo ahora.</p>' +
+          '<button type="button" class="btn btn-secondary empty-action-btn" data-open-new="1">' +
+            icon('plus', 16) + '<span>Añadir producto</span>' +
+          '</button>' +
         '</div>'
       );
     }
@@ -694,14 +716,14 @@
 
               '<div class="stepper" data-stepper-stop="1">' +
                 '<button type="button" class="stepper-btn" data-step-id="' + escapeHtml(p.id) + '" data-step-delta="-1" aria-label="Restar una unidad"' + (p.stock <= 0 ? ' disabled' : '') + '>' +
-                  icon('minus', 18) +
+                  icon('minus', 16) +
                 '</button>' +
                 '<div class="stepper-value tabular ' + valCls + '">' +
-                  p.stock +
+                  '<span>' + p.stock + '</span>' +
                   '<span class="stepper-unit">uds</span>' +
                 '</div>' +
                 '<button type="button" class="stepper-btn stepper-btn-plus" data-step-id="' + escapeHtml(p.id) + '" data-step-delta="1" aria-label="Sumar una unidad">' +
-                  icon('plus', 18) +
+                  icon('plus', 16) +
                 '</button>' +
               '</div>' +
             '</div>' +
@@ -754,36 +776,38 @@
 
     els.mainContent.innerHTML =
       '<section class="view-section">' +
-        '<div class="inventory-toolbar">' +
-          '<div class="search-box">' +
-            '<span class="search-icon">' + icon('search', 18) + '</span>' +
-            '<input id="inventory-search" type="search" class="search-input" placeholder="Buscar nombre, SKU, ubicación…" value="' + escapeHtml(state.searchQuery) + '" autocomplete="off">' +
-            '<button type="button" id="search-clear-btn" class="search-clear" aria-label="Limpiar búsqueda"' + (state.searchQuery ? '' : ' hidden') + '>' +
-              icon('x', 18) +
+        '<div class="inventory-sticky-bar">' +
+          '<div class="inventory-toolbar">' +
+            '<div class="search-box">' +
+              '<span class="search-icon">' + icon('search', 17) + '</span>' +
+              '<input id="inventory-search" type="search" class="search-input" placeholder="Buscar nombre, SKU, ubicación o proveedor…" value="' + escapeHtml(state.searchQuery) + '" autocomplete="off">' +
+              '<button type="button" id="search-clear-btn" class="search-clear" aria-label="Limpiar búsqueda"' + (state.searchQuery ? '' : ' hidden') + '>' +
+                icon('x', 17) +
+              '</button>' +
+            '</div>' +
+            '<button type="button" id="btn-open-scanner" class="btn-scan-primary" aria-label="Escanear código de barras o QR">' +
+              icon('scanLine', 18) +
+              '<span>Escanear</span>' +
             '</button>' +
           '</div>' +
-          '<button type="button" id="btn-open-scanner" class="btn-scan-primary" aria-label="Escanear código de barras o QR">' +
-            icon('scanLine', 19) +
-            '<span>Escanear</span>' +
-          '</button>' +
-        '</div>' +
 
-        '<div class="chips-scroller" role="tablist" aria-label="Filtrar por categoría">' +
-          allCats
-            .map((cat) => {
-              const active = state.selectedCategory === cat ? ' active' : '';
-              return (
-                '<button type="button" class="chip' + active + '" data-cat="' + escapeHtml(cat) + '">' +
-                  '<span>' + escapeHtml(cat) + '</span>' +
-                  '<span class="chip-count tabular">' + (counts[cat] || 0) + '</span>' +
-                '</button>'
-              );
-            })
-            .join('') +
+          '<div class="chips-scroller" role="tablist" aria-label="Filtrar por categoría">' +
+            allCats
+              .map((cat) => {
+                const active = state.selectedCategory === cat ? ' active' : '';
+                return (
+                  '<button type="button" class="chip' + active + '" data-cat="' + escapeHtml(cat) + '">' +
+                    '<span>' + escapeHtml(cat) + '</span>' +
+                    '<span class="chip-count tabular">' + (counts[cat] || 0) + '</span>' +
+                  '</button>'
+                );
+              })
+              .join('') +
+          '</div>' +
         '</div>' +
 
         '<div class="inventory-meta-bar">' +
-          '<span id="inventory-count-label">' +
+          '<span id="inventory-count-label" class="tabular">' +
             filtered.length + (filtered.length === 1 ? ' producto mostrado' : ' productos mostrados') +
           '</span>' +
           '<span>Toca una tarjeta para editar o ver historial</span>' +
@@ -943,8 +967,8 @@
             '</div>' +
           '</div>' +
           '<button type="button" id="btn-copy-order" class="btn-copy-order">' +
-            icon('copy', 18) +
-            '<span>Copiar lista de pedido completa</span>' +
+            icon('copy', 17) +
+            '<span>Copiar lista completa</span>' +
           '</button>' +
         '</div>' +
         '<div class="supplier-stack">' + groupsHtml + '</div>';
@@ -1112,32 +1136,51 @@
         '</div>';
     }
 
+    const totalProducts = state.products.length;
+    const totalCategories = getActiveCategories().length;
+    const totalValue = state.products.reduce(
+      (acc, p) => acc + (Number(p.stock) || 0) * (Number(p.precioCoste) || 0),
+      0
+    );
+
     els.mainContent.innerHTML =
       '<section class="view-section">' +
-        '<div class="settings-stack">' +
-          '<div class="settings-top-bar">' +
-            '<h2 class="settings-top-title">Extras</h2>' +
+        '<div class="settings-top-bar" style="margin-bottom:16px;">' +
+          '<h2 class="settings-top-title">Extras · Importar y exportar Excel</h2>' +
+        '</div>' +
+
+        '<div class="extras-grid">' +
+          '<div class="settings-card extras-card">' +
+            '<div class="extras-card-body">' +
+              '<h3 class="settings-card-title">' + icon('upload', 18) + '<span>Subir inventario (CSV)</span></h3>' +
+              '<p class="settings-card-desc">Importa cualquier archivo <strong>.csv</strong> de Excel o Google Sheets. StockApp detecta automáticamente las columnas y adapta tus categorías.</p>' +
+
+              '<label for="csv-file-input" id="csv-dropzone" class="csv-dropzone">' +
+                '<input id="csv-file-input" class="csv-file-input" type="file" accept=".csv,text/csv,application/vnd.ms-excel,text/plain">' +
+                '<span class="csv-dropzone-icon">' + icon('upload', 19) + '</span>' +
+                '<span class="csv-dropzone-title">Arrastra tu archivo CSV aquí</span>' +
+                '<span class="csv-dropzone-sub">Compatible con separador «;» o «,», UTF-8 y Excel en español</span>' +
+                '<span class="csv-dropzone-btn">Seleccionar archivo .csv</span>' +
+              '</label>' +
+
+              previewHtml +
+            '</div>' +
           '</div>' +
 
-          '<div class="settings-card">' +
-            '<h3 class="settings-card-title">' + icon('upload', 19) + '<span>Subir inventario desde Excel (CSV)</span></h3>' +
-            '<p class="settings-card-desc">Importa cualquier archivo <strong>.csv</strong> de Excel o Google Sheets. StockApp detecta automáticamente las columnas (producto, SKU, categoría, stock, mínimo, precio, caducidad, ubicación, proveedor y teléfono) y adapta tus filtros.</p>' +
+          '<div class="settings-card extras-card">' +
+            '<div class="extras-card-body">' +
+              '<h3 class="settings-card-title">' + icon('fileSpreadsheet', 18) + '<span>Exportar inventario (CSV)</span></h3>' +
+              '<p class="settings-card-desc">Genera una copia lista para abrir en Microsoft Excel con stock, valoración, caducidades, ubicaciones, proveedores y teléfonos.</p>' +
 
-            '<label for="csv-file-input" id="csv-dropzone" class="csv-dropzone">' +
-              '<input id="csv-file-input" class="csv-file-input" type="file" accept=".csv,text/csv,application/vnd.ms-excel,text/plain">' +
-              '<span class="csv-dropzone-icon">' + icon('upload', 22) + '</span>' +
-              '<span class="csv-dropzone-title">Pulsa para elegir un archivo .CSV</span>' +
-              '<span class="csv-dropzone-sub">O arrastra tu hoja CSV aquí · Compatible con separador «;» o «,» y tildes de Excel</span>' +
-            '</label>' +
+              '<div class="export-summary-box tabular">' +
+                '<div class="export-summary-row"><span>Productos incluidos</span><strong>' + totalProducts + ' artículos</strong></div>' +
+                '<div class="export-summary-row"><span>Categorías activas</span><strong>' + totalCategories + ' categorías</strong></div>' +
+                '<div class="export-summary-row"><span>Valoración actual</span><strong>' + Data.formatEuro(totalValue) + '</strong></div>' +
+              '</div>' +
+            '</div>' +
 
-            previewHtml +
-          '</div>' +
-
-          '<div class="settings-card">' +
-            '<h3 class="settings-card-title">' + icon('fileSpreadsheet', 19) + '<span>Exportar inventario a Excel (CSV)</span></h3>' +
-            '<p class="settings-card-desc">Genera y descarga un archivo Excel (.csv) con todos tus productos, stock, valoración, fecha de caducidad, ubicaciones, proveedores y teléfonos.</p>' +
             '<button type="button" id="btn-export-csv" class="btn btn-dark btn-full">' +
-              icon('download', 18) +
+              icon('download', 17) +
               '<span>Generar y descargar CSV (Excel)</span>' +
             '</button>' +
           '</div>' +
@@ -2284,13 +2327,11 @@
 
   function bindGlobalEvents() {
     els.headerAddBtn.querySelector('.header-action-icon').innerHTML = icon('plus', 16);
-    els.fabBtn.querySelector('.fab-icon').innerHTML = icon('plus', 20);
     document.querySelectorAll('.nav-icon[data-icon]').forEach((el) => {
-      el.innerHTML = icon(el.dataset.icon, 21);
+      el.innerHTML = icon(el.dataset.icon, 20);
     });
 
     els.headerAddBtn.addEventListener('click', () => openProductModal(null, 'datos'));
-    els.fabBtn.addEventListener('click', () => openProductModal(null, 'datos'));
 
     els.navItems.forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -2301,6 +2342,12 @@
 
     els.mainContent.addEventListener('click', (e) => {
       if (e.target.closest('a[href]')) {
+        return;
+      }
+
+      const openNewBtn = e.target.closest('[data-open-new]');
+      if (openNewBtn) {
+        openProductModal(null, 'datos');
         return;
       }
 

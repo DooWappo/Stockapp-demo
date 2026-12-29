@@ -2,7 +2,7 @@
  * StockApp — Service Worker Offline-first (estrategia Cache-First para activos estáticos)
  * Garantiza funcionamiento al 100 % sin cobertura (incluyendo escáner html5-qrcode cacheado).
  */
-const CACHE_NAME = 'stockapp-demo-v5';
+const CACHE_NAME = 'stockapp-demo-v6';
 const STATIC_ASSETS = [
   './',
   './index.html',

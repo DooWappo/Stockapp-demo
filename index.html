@@ -8,12 +8,12 @@
 
   <!-- PWA & Theme -->
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="theme-color" content="#ffffff">
   <meta name="mobile-web-app-capable" content="yes">
 
   <!-- Apple iOS / Safari Standalone PWA -->
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="StockApp">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
 
@@ -21,71 +21,129 @@
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 
+  <!-- Tipografía Inter (con fallback instantáneo del sistema en modo offline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Cabecera fija superior -->
-    <header class="app-header">
-      <div class="header-inner">
-        <div class="header-brand">
-          <div class="brand-logo" aria-hidden="true">
-            <img src="icons/icon.svg" alt="" width="34" height="34">
-          </div>
-          <div class="brand-text">
-            <h1 id="header-business-name" class="business-name">Ferretería Demo</h1>
-            <div class="brand-subrow">
-              <span class="brand-tag">StockApp</span>
-              <span class="demo-pill">DEMO</span>
-            </div>
-          </div>
+    <!-- Sidebar fijo en escritorio (>= 1024px) -->
+    <aside class="desktop-sidebar" aria-label="Navegación lateral">
+      <div class="sidebar-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <img src="icons/icon.svg" alt="" width="34" height="34">
         </div>
-        <button type="button" id="header-add-btn" class="header-action-btn" aria-label="Añadir nuevo producto">
-          <span class="header-action-icon"></span>
-          <span class="header-action-label">Nuevo</span>
-        </button>
+        <div class="brand-text">
+          <div class="sidebar-app-row">
+            <span class="sidebar-app-name">StockApp</span>
+            <span class="demo-pill">DEMO</span>
+          </div>
+          <span id="sidebar-business-name" class="sidebar-business-sub">Ferretería Demo</span>
+        </div>
       </div>
-      <!-- Indicador discreto solo visible cuando no hay conexión a internet -->
-      <div id="offline-banner" class="offline-banner" hidden role="status" aria-live="polite">
-        <span class="offline-dot" aria-hidden="true"></span>
-        <span>Sin conexión — cambios guardados en el dispositivo</span>
-      </div>
-    </header>
 
-    <!-- Contenido dinámico de cada pestaña -->
-    <main id="main-content" class="app-main" aria-live="polite"></main>
-
-    <!-- Botón flotante "+ Nuevo producto" (visible en Resumen e Inventario) -->
-    <button type="button" id="fab-new-product" class="fab-btn" aria-label="Nuevo producto">
-      <span class="fab-icon"></span>
-      <span>Nuevo producto</span>
-    </button>
-
-    <!-- Barra de navegación inferior (estilo app móvil) -->
-    <nav class="bottom-nav" aria-label="Navegación principal">
-      <div class="bottom-nav-inner">
-        <button type="button" class="nav-item active" data-tab="resumen" aria-current="page">
+      <nav class="sidebar-nav" aria-label="Menú principal escritorio">
+        <button type="button" class="nav-item sidebar-nav-item active" data-tab="resumen" aria-current="page">
           <span class="nav-icon" data-icon="layoutDashboard"></span>
           <span class="nav-label">Resumen</span>
         </button>
-        <button type="button" class="nav-item" data-tab="inventario">
+        <button type="button" class="nav-item sidebar-nav-item" data-tab="inventario">
           <span class="nav-icon" data-icon="package"></span>
           <span class="nav-label">Inventario</span>
         </button>
-        <button type="button" class="nav-item" data-tab="alertas">
-          <span class="nav-icon-wrap">
-            <span class="nav-icon" data-icon="alertTriangle"></span>
-            <span id="nav-alert-badge" class="nav-badge" hidden>0</span>
-          </span>
+        <button type="button" class="nav-item sidebar-nav-item" data-tab="alertas">
+          <span class="nav-icon" data-icon="alertTriangle"></span>
           <span class="nav-label">Alertas</span>
+          <span class="nav-badge sidebar-badge" data-alert-badge hidden>0</span>
         </button>
-        <button type="button" class="nav-item" data-tab="extras">
+        <button type="button" class="nav-item sidebar-nav-item" data-tab="extras">
           <span class="nav-icon" data-icon="moreHorizontal"></span>
           <span class="nav-label">Extras</span>
         </button>
-        <button type="button" class="nav-item" data-tab="ajustes">
+        <button type="button" class="nav-item sidebar-nav-item" data-tab="ajustes">
           <span class="nav-icon" data-icon="settings"></span>
           <span class="nav-label">Ajustes</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="sidebar-footer-dot" aria-hidden="true"></span>
+        <span>Almacenamiento local listo</span>
+      </div>
+    </aside>
+
+    <!-- Columna principal (Cabecera + Contenido) -->
+    <div class="app-frame">
+      <header class="app-header">
+        <div class="header-inner">
+          <div class="header-brand">
+            <div class="brand-logo mobile-only-logo" aria-hidden="true">
+              <img src="icons/icon.svg" alt="" width="34" height="34">
+            </div>
+            <div class="brand-text">
+              <h1 id="header-business-name" class="business-name">Ferretería Demo</h1>
+              <div class="brand-subrow">
+                <span class="brand-tag" id="header-view-subtitle">StockApp · Resumen</span>
+                <span class="demo-pill mobile-only-pill">DEMO</span>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" id="header-add-btn" class="header-action-btn" aria-label="Añadir nuevo producto">
+            <span class="header-action-icon"></span>
+            <span class="header-action-label">Nuevo</span>
+          </button>
+        </div>
+
+        <!-- Indicador discreto solo visible cuando no hay conexión a internet -->
+        <div id="offline-banner" class="offline-banner" hidden role="status" aria-live="polite">
+          <span class="offline-dot" aria-hidden="true"></span>
+          <span>Sin conexión — cambios guardados en el dispositivo</span>
+        </div>
+      </header>
+
+      <!-- Contenido dinámico de cada pestaña -->
+      <main id="main-content" class="app-main" aria-live="polite"></main>
+    </div>
+
+    <!-- Barra de navegación inferior (móvil y tablet < 1024px) -->
+    <nav class="bottom-nav" aria-label="Navegación principal móvil">
+      <div class="bottom-nav-inner">
+        <button type="button" class="nav-item mobile-nav-item active" data-tab="resumen" aria-current="page">
+          <span class="nav-pill">
+            <span class="nav-icon" data-icon="layoutDashboard"></span>
+            <span class="nav-label">Resumen</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item mobile-nav-item" data-tab="inventario">
+          <span class="nav-pill">
+            <span class="nav-icon" data-icon="package"></span>
+            <span class="nav-label">Inventario</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item mobile-nav-item" data-tab="alertas">
+          <span class="nav-pill">
+            <span class="nav-icon-wrap">
+              <span class="nav-icon" data-icon="alertTriangle"></span>
+              <span class="nav-badge mobile-badge" data-alert-badge hidden>0</span>
+            </span>
+            <span class="nav-label">Alertas</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item mobile-nav-item" data-tab="extras">
+          <span class="nav-pill">
+            <span class="nav-icon" data-icon="moreHorizontal"></span>
+            <span class="nav-label">Extras</span>
+          </span>
+        </button>
+        <button type="button" class="nav-item mobile-nav-item" data-tab="ajustes">
+          <span class="nav-pill">
+            <span class="nav-icon" data-icon="settings"></span>
+            <span class="nav-label">Ajustes</span>
+          </span>
         </button>
       </div>
     </nav>

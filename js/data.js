@@ -1076,12 +1076,23 @@
 
   function formatEuro(amount) {
     const value = Number(amount) || 0;
-    return new Intl.NumberFormat('es-ES', {
-      style: 'currency',
-      currency: 'EUR',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    }).format(value);
+    try {
+      const formatted = new Intl.NumberFormat('es-ES', {
+        style: 'currency',
+        currency: 'EUR',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+        useGrouping: 'always'
+      }).format(value);
+      // Fallback para navegadores que omiten el punto de miles en 4 dígitos (1000-9999) en es-ES
+      if (Math.abs(value) >= 1000 && !/\d\.\d{3}/.test(formatted)) {
+        return formatted.replace(/(\d)(?=(\d{3})+(?!\d))/g, '$1.');
+      }
+      return formatted;
+    } catch (_) {
+      const fixed = value.toFixed(2).replace('.', ',');
+      return fixed.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' €';
+    }
   }
 
   function formatMovementTime(timestamp) {
