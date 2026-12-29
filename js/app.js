@@ -1,19 +1,21 @@
 /**
  * StockApp — Controlador principal de la PWA
- * Incluye plantillas de negocio, historial de movimientos,
- * proveedores con pedido directo por WhatsApp, ubicaciones y Ajustes con PIN.
+ * Incluye fotos comprimidas en cliente, escáner de códigos de barras/QR (html5-qrcode),
+ * control opcional de caducidades, modo offline-first, Extras CSV, historial de movimientos,
+ * pedidos por WhatsApp, 4 plantillas de negocio, Ajustes con PIN 1234 y capa Supabase-ready.
  */
 (function () {
   'use strict';
 
   const { icon } = window.StockIcons;
   const Data = window.StockData;
+  const Service = window.InventoryService;
   const SETTINGS_PIN = '1234';
 
   const initialSettings = Data.loadSettings();
   const state = {
     settings: initialSettings,
-    products: Data.loadProducts(initialSettings.activeTemplate),
+    products: Service.getProducts(initialSettings.activeTemplate),
     activeTab: 'resumen',
     searchQuery: '',
     selectedCategory: 'Todos',
@@ -25,9 +27,13 @@
     modal: null
   };
 
+  let activeScanner = null;
+  let scannerLock = false;
+
   const els = {
     headerBusinessName: document.getElementById('header-business-name'),
     headerAddBtn: document.getElementById('header-add-btn'),
+    offlineBanner: document.getElementById('offline-banner'),
     mainContent: document.getElementById('main-content'),
     fabBtn: document.getElementById('fab-new-product'),
     navItems: Array.from(document.querySelectorAll('.nav-item')),
@@ -46,9 +52,10 @@
   }
 
   function getActiveCategories() {
-    const base = Array.isArray(state.settings.categories) && state.settings.categories.length
-      ? state.settings.categories.slice()
-      : Data.getTemplate(state.settings.activeTemplate).categories.slice();
+    const base =
+      Array.isArray(state.settings.categories) && state.settings.categories.length
+        ? state.settings.categories.slice()
+        : Data.getTemplate(state.settings.activeTemplate).categories.slice();
     state.products.forEach((p) => {
       if (p.categoria && !base.includes(p.categoria)) {
         base.push(p.categoria);
@@ -57,8 +64,97 @@
     return base;
   }
 
+  function isTrackExpiryEnabled() {
+    return state.settings.trackExpiry !== false;
+  }
+
   /* ========================================================================
-     Toasts flotantes
+     Miniaturas de producto (foto comprimida o icono diferenciado por categoría)
+     ======================================================================== */
+
+  function renderProductThumbHtml(product, small) {
+    const cls = small ? 'product-thumb product-thumb-sm' : 'product-thumb';
+    if (product && product.imagen) {
+      return (
+        '<div class="' + cls + '">' +
+          '<img class="product-thumb-img" src="' + escapeHtml(product.imagen) + '" alt="" loading="lazy">' +
+        '</div>'
+      );
+    }
+    const vis = Data.getCategoryVisual(product ? product.categoria : 'Otros');
+    const iconSize = small ? 20 : 23;
+    return (
+      '<div class="' + cls + '" style="background:' + vis.bg + ';color:' + vis.color + ';">' +
+        icon(vis.icon, iconSize) +
+      '</div>'
+    );
+  }
+
+  function renderExpiryPillHtml(product) {
+    if (!isTrackExpiryEnabled() || !product || !product.fechaCaducidad) return '';
+    const exp = Data.getExpiryStatus(product.fechaCaducidad);
+    if (!exp || exp.code === 'ok') return '';
+    return (
+      '<span class="badge-expiry ' + exp.badgeClass + '">' +
+        icon('calendar', 11) + '<span>' + escapeHtml(exp.label) + '</span>' +
+      '</span>'
+    );
+  }
+
+  /* ========================================================================
+     Compresión de imágenes en el navegador (máx. 400×400px en JPEG/WebP)
+     ======================================================================== */
+
+  function compressProductImage(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type || !file.type.startsWith('image/')) {
+        reject(new Error('El archivo seleccionado no es una imagen válida.'));
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Formato de imagen no compatible.'));
+        img.onload = () => {
+          const MAX = 400;
+          let width = img.naturalWidth || img.width;
+          let height = img.naturalHeight || img.height;
+
+          if (width > MAX || height > MAX) {
+            const ratio = Math.min(MAX / width, MAX / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let dataUrl = '';
+          try {
+            const webp = canvas.toDataURL('image/webp', 0.78);
+            dataUrl = webp.startsWith('data:image/webp')
+              ? webp
+              : canvas.toDataURL('image/jpeg', 0.78);
+          } catch (_) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+          }
+          resolve(dataUrl);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /* ========================================================================
+     Toasts flotantes & Modo Offline
      ======================================================================== */
 
   function showToast(message, type) {
@@ -76,6 +172,15 @@
       toast.classList.add('is-leaving');
       setTimeout(() => toast.remove(), 220);
     }, 2700);
+  }
+
+  function updateOfflineBanner(notifyOnline) {
+    if (!els.offlineBanner) return;
+    const offline = navigator.onLine === false;
+    els.offlineBanner.hidden = !offline;
+    if (!offline && notifyOnline) {
+      showToast('Conexión restablecida');
+    }
   }
 
   /* ========================================================================
@@ -123,158 +228,91 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('Excel (CSV) exportado con ubicaciones y proveedores');
+    showToast('Excel (CSV) exportado con caducidades y proveedores');
   }
 
   /* ========================================================================
-     Persistencia y registro de movimientos de historial
+     Operaciones de inventario mediante InventoryService
      ======================================================================== */
 
   function persistProducts() {
-    Data.saveProducts(state.products);
+    const ok = Data.saveProducts(state.products);
+    if (!ok) {
+      showToast('Memoria local llena: prueba a quitar alguna foto antigua', 'info');
+    }
     updateGlobalChrome();
   }
 
-  function logMovement(product, delta, motivo, options) {
-    if (!delta) return;
-    if (!Array.isArray(product.movimientos)) {
-      product.movimientos = [];
-    }
-    const now = Date.now();
-    const isQuick = Boolean(options && options.quick);
-    const latest = product.movimientos[0];
-
-    // Agrupar toques rápidos consecutivos en el mismo sentido (< 4 segundos)
-    if (
-      isQuick &&
-      latest &&
-      latest.quick &&
-      Math.sign(latest.delta) === Math.sign(delta) &&
-      now - latest.timestamp < 4000
-    ) {
-      latest.delta += delta;
-      latest.stockResultante = product.stock;
-      latest.timestamp = now;
-      return;
-    }
-
-    product.movimientos.unshift({
-      id: Data.generateId('mov'),
-      timestamp: now,
+  function adjustStock(productId, delta, customReason) {
+    const res = Service.adjustStock(
+      state.products,
+      productId,
       delta,
-      stockResultante: product.stock,
-      motivo: motivo || 'Ajuste manual',
-      quick: isQuick
-    });
-
-    if (product.movimientos.length > 50) {
-      product.movimientos = product.movimientos.slice(0, 50);
-    }
-  }
-
-  function adjustStock(productId, delta) {
-    const item = state.products.find((p) => p.id === productId);
-    if (!item) return;
-    const prev = Number(item.stock) || 0;
-    const next = Math.max(0, prev + delta);
-    const applied = next - prev;
-    if (applied === 0) return;
-
-    item.stock = next;
-    logMovement(item, applied, applied > 0 ? 'Entrada rápida' : 'Salida rápida', { quick: true });
-    persistProducts();
+      customReason || (delta > 0 ? 'Entrada rápida' : 'Salida rápida'),
+      { quick: !customReason }
+    );
+    if (!res.applied) return res;
+    updateGlobalChrome();
 
     if (state.activeTab === 'inventario') {
       renderInventoryListOnly();
     } else {
       renderActiveTab();
     }
+    return res;
   }
 
   function restockProduct(productId, amount) {
     const qty = Math.max(1, parseInt(amount, 10) || 1);
-    const item = state.products.find((p) => p.id === productId);
-    if (!item) return;
-    item.stock = (Number(item.stock) || 0) + qty;
-    logMovement(item, qty, 'Reposición');
-    persistProducts();
+    const res = Service.adjustStock(state.products, productId, qty, 'Reposición');
+    if (!res.product) return;
+    updateGlobalChrome();
     closeModal();
     renderActiveTab();
-    showToast('+' + qty + ' uds añadidas a ' + item.nombre);
+    showToast('+' + qty + ' uds añadidas a ' + res.product.nombre);
   }
 
   function recordManualMovement(productId, direction, amount, reason, customNote) {
-    const item = state.products.find((p) => p.id === productId);
-    if (!item) return;
     const qty = Math.max(1, parseInt(amount, 10) || 1);
     const rawDelta = direction === 'in' ? qty : -qty;
-    const prev = Number(item.stock) || 0;
-    const next = Math.max(0, prev + rawDelta);
-    const applied = next - prev;
-
-    if (applied === 0) {
-      showToast('El stock ya está en 0 uds', 'info');
-      return;
-    }
-
     const noteClean = (customNote || '').trim();
     let finalReason = reason || 'Otro';
     if (noteClean) {
       finalReason = reason === 'Otro' ? noteClean : reason + ' · ' + noteClean;
     }
 
-    item.stock = next;
-    logMovement(item, applied, finalReason);
-    persistProducts();
+    const res = Service.adjustStock(state.products, productId, rawDelta, finalReason);
+    if (!res.applied) {
+      showToast('El stock ya está en 0 uds', 'info');
+      return;
+    }
+
+    updateGlobalChrome();
     renderActiveTab();
-    openProductModal(item.id, 'historial');
-    const signStr = applied > 0 ? '+' + applied : String(applied);
+    openProductModal(productId, 'historial');
+    const signStr = res.applied > 0 ? '+' + res.applied : String(res.applied);
     showToast('Movimiento registrado: ' + signStr + ' uds (' + finalReason + ')');
   }
 
   function saveProductForm(productData, editingId) {
-    if (editingId) {
-      const idx = state.products.findIndex((p) => p.id === editingId);
-      if (idx !== -1) {
-        const current = state.products[idx];
-        const prevStock = Number(current.stock) || 0;
-        const updated = Object.assign({}, current, productData);
-        const diff = (Number(updated.stock) || 0) - prevStock;
-        if (diff !== 0) {
-          logMovement(updated, diff, 'Ajuste manual');
-        }
-        state.products[idx] = updated;
-      }
-      persistProducts();
-      closeModal();
-      renderActiveTab();
-      showToast('Producto actualizado correctamente');
-    } else {
-      const created = Object.assign(
-        {
-          id: Data.generateId('prod'),
-          movimientos: []
-        },
-        productData
-      );
-      if (created.stock > 0) {
-        logMovement(created, created.stock, 'Stock inicial');
-      }
-      state.products.unshift(created);
-      persistProducts();
-      closeModal();
-      renderActiveTab();
-      showToast('Producto «' + created.nombre + '» añadido');
-    }
+    const res = Service.saveProduct(state.products, productData, editingId);
+    updateGlobalChrome();
+    closeModal();
+    renderActiveTab();
+    showToast(
+      res.isNew
+        ? 'Producto «' + res.product.nombre + '» añadido'
+        : 'Producto actualizado correctamente'
+    );
   }
 
   function deleteProduct(productId) {
-    const target = state.products.find((p) => p.id === productId);
-    state.products = state.products.filter((p) => p.id !== productId);
-    persistProducts();
+    const res = Service.deleteProduct(state.products, productId);
+    state.products = res.products;
+    updateGlobalChrome();
     closeModal();
     renderActiveTab();
-    showToast(target ? 'Producto eliminado: ' + target.nombre : 'Producto eliminado', 'info');
+    showToast(res.deleted ? 'Producto eliminado: ' + res.deleted.nombre : 'Producto eliminado', 'info');
   }
 
   function updateBusinessName(newName) {
@@ -285,8 +323,24 @@
     els.headerBusinessName.textContent = state.settings.businessName;
   }
 
+  function toggleTrackExpiry(enabled) {
+    state.settings.trackExpiry = Boolean(enabled);
+    Data.saveSettings(state.settings);
+    updateGlobalChrome();
+    showToast(
+      state.settings.trackExpiry
+        ? 'Control de caducidades activado'
+        : 'Control de caducidades desactivado',
+      'info'
+    );
+  }
+
   function handleSelectTemplate(templateId) {
+    const prevTrackExpiry = isTrackExpiryEnabled();
     const applied = Data.applyTemplate(templateId);
+    applied.settings.trackExpiry = prevTrackExpiry;
+    Data.saveSettings(applied.settings);
+
     state.products = applied.products;
     state.settings = applied.settings;
     state.searchQuery = '';
@@ -297,7 +351,11 @@
   }
 
   function handleResetCurrentTemplate() {
+    const prevTrackExpiry = isTrackExpiryEnabled();
     const restored = Data.resetCurrentTemplate(state.settings.activeTemplate);
+    restored.settings.trackExpiry = prevTrackExpiry;
+    Data.saveSettings(restored.settings);
+
     state.products = restored.products;
     state.settings = restored.settings;
     state.searchQuery = '';
@@ -307,6 +365,10 @@
     renderActiveTab();
     showToast('Plantilla «' + restored.template.label + '» restaurada al estado inicial');
   }
+
+  /* ========================================================================
+     Importación CSV (Extras)
+     ======================================================================== */
 
   function readFileAsArrayBuffer(file) {
     if (file && typeof file.arrayBuffer === 'function') {
@@ -363,7 +425,6 @@
       return;
     }
 
-    // Modo combinar / añadir al inventario actual
     let added = 0;
     let updated = 0;
     const cats = new Set(getActiveCategories());
@@ -387,9 +448,10 @@
         if (imp.precioCoste > 0) existing.precioCoste = imp.precioCoste;
         if (imp.proveedor) existing.proveedor = imp.proveedor;
         if (imp.telefonoProveedor) existing.telefonoProveedor = imp.telefonoProveedor;
+        if (imp.fechaCaducidad) existing.fechaCaducidad = imp.fechaCaducidad;
         if (imp.notas) existing.notas = imp.notas;
         if (diff !== 0) {
-          logMovement(existing, diff, 'Importación CSV');
+          Service.appendMovement(existing, diff, 'Importación CSV');
         }
         updated++;
       } else {
@@ -411,13 +473,22 @@
      Cabecera, navegación inferior y botón flotante
      ======================================================================== */
 
+  function getTotalAlertCount() {
+    const stockAlerts = Data.getAlertProducts(state.products);
+    const ids = new Set(stockAlerts.map((p) => p.id));
+    if (isTrackExpiryEnabled()) {
+      Data.getExpiringProducts(state.products).forEach((p) => ids.add(p.id));
+    }
+    return ids.size;
+  }
+
   function updateGlobalChrome() {
     const tpl = Data.getTemplate(state.settings.activeTemplate);
     els.headerBusinessName.textContent = state.settings.businessName || tpl.businessName;
 
-    const alerts = Data.getAlertProducts(state.products);
-    if (alerts.length > 0) {
-      els.navAlertBadge.textContent = alerts.length > 99 ? '99+' : String(alerts.length);
+    const totalAlerts = getTotalAlertCount();
+    if (totalAlerts > 0) {
+      els.navAlertBadge.textContent = totalAlerts > 99 ? '99+' : String(totalAlerts);
       els.navAlertBadge.hidden = false;
     } else {
       els.navAlertBadge.hidden = true;
@@ -464,13 +535,17 @@
     const alerts = Data.getAlertProducts(state.products);
     const outCount = alerts.filter((p) => p.stock <= 0).length;
     const lowCount = alerts.length - outCount;
+    const expiringCount = isTrackExpiryEnabled()
+      ? Data.getExpiringProducts(state.products).length
+      : 0;
     const urgentTop = alerts.slice(0, 4);
 
     let alertSub = 'Todo el stock al día';
-    if (alerts.length > 0) {
+    if (alerts.length > 0 || expiringCount > 0) {
       const parts = [];
       if (outCount > 0) parts.push(outCount + (outCount === 1 ? ' agotado' : ' agotados'));
-      if (lowCount > 0) parts.push(lowCount + (lowCount === 1 ? ' bajo mínimo' : ' bajos'));
+      if (lowCount > 0) parts.push(lowCount + (lowCount === 1 ? ' bajo' : ' bajos'));
+      if (expiringCount > 0) parts.push(expiringCount + ' caduc.');
       alertSub = parts.join(' · ');
     }
 
@@ -483,6 +558,7 @@
             const isOut = st.code === 'out';
             return (
               '<article class="urgent-card ' + (isOut ? 'is-out' : '') + '" data-edit-id="' + escapeHtml(p.id) + '">' +
+                renderProductThumbHtml(p, true) +
                 '<div class="urgent-info">' +
                   '<div class="urgent-title-row">' +
                     '<span class="urgent-name">' + escapeHtml(p.nombre) + '</span>' +
@@ -544,8 +620,8 @@
 
         '<div class="section-header">' +
           '<h2 class="section-title">Requieren reposición urgente</h2>' +
-          (alerts.length > 0
-            ? '<button type="button" class="section-link" data-goto-tab="alertas">Ver todas (' + alerts.length + ')' + icon('chevronRight', 16) + '</button>'
+          (alerts.length > 0 || expiringCount > 0
+            ? '<button type="button" class="section-link" data-goto-tab="alertas">Ver alertas (' + getTotalAlertCount() + ')' + icon('chevronRight', 16) + '</button>'
             : '') +
         '</div>' +
         urgentHtml +
@@ -553,7 +629,7 @@
   }
 
   /* ========================================================================
-     Pantalla 2 — Inventario (con Ubicación + Buscador ampliado)
+     Pantalla 2 — Inventario (Miniaturas + Botón Escanear + Caducidad + Ubicación)
      ======================================================================== */
 
   function getFilteredProducts() {
@@ -578,7 +654,7 @@
         '<div class="empty-state">' +
           '<div class="empty-icon neutral">' + icon('search', 22) + '</div>' +
           '<h3 class="empty-title">No se han encontrado productos</h3>' +
-          '<p class="empty-desc">Prueba a buscar por nombre, SKU, ubicación o proveedor, o cambia el filtro.</p>' +
+          '<p class="empty-desc">Prueba a buscar por nombre, SKU, ubicación o proveedor, o escanea su código.</p>' +
         '</div>'
       );
     }
@@ -587,20 +663,27 @@
       .map((p) => {
         const st = Data.getStockStatus(p);
         const valCls = st.code === 'out' ? 'is-out' : st.code === 'low' ? 'is-low' : '';
+        const expPill = renderExpiryPillHtml(p);
         return (
           '<article class="product-card" data-edit-id="' + escapeHtml(p.id) + '" role="button" tabindex="0">' +
             '<div class="product-card-top">' +
-              '<div class="product-card-titles">' +
-                '<h3 class="product-name">' + escapeHtml(p.nombre) + '</h3>' +
-                '<div class="product-tags">' +
-                  (p.sku ? '<span class="sku-tag tabular">' + escapeHtml(p.sku) + '</span>' : '') +
-                  '<span class="cat-tag">' + escapeHtml(p.categoria || 'Otros') + '</span>' +
+              '<div class="product-card-lead">' +
+                renderProductThumbHtml(p, false) +
+                '<div class="product-card-titles">' +
+                  '<h3 class="product-name">' + escapeHtml(p.nombre) + '</h3>' +
+                  '<div class="product-tags">' +
+                    (p.sku ? '<span class="sku-tag tabular">' + escapeHtml(p.sku) + '</span>' : '') +
+                    '<span class="cat-tag">' + escapeHtml(p.categoria || 'Otros') + '</span>' +
+                  '</div>' +
+                  (p.ubicacion
+                    ? '<div class="location-line">' + icon('mapPin', 13) + '<span>' + escapeHtml(p.ubicacion) + '</span></div>'
+                    : '') +
                 '</div>' +
-                (p.ubicacion
-                  ? '<div class="location-line">' + icon('mapPin', 13) + '<span>' + escapeHtml(p.ubicacion) + '</span></div>'
-                  : '') +
               '</div>' +
-              '<span class="badge ' + st.badgeClass + '"><span class="badge-dot"></span>' + st.label + '</span>' +
+              '<div class="badges-col">' +
+                '<span class="badge ' + st.badgeClass + '"><span class="badge-dot"></span>' + st.label + '</span>' +
+                expPill +
+              '</div>' +
             '</div>' +
 
             '<div class="product-card-bottom">' +
@@ -671,11 +754,17 @@
 
     els.mainContent.innerHTML =
       '<section class="view-section">' +
-        '<div class="search-box">' +
-          '<span class="search-icon">' + icon('search', 18) + '</span>' +
-          '<input id="inventory-search" type="search" class="search-input" placeholder="Buscar por nombre, SKU, ubicación o proveedor…" value="' + escapeHtml(state.searchQuery) + '" autocomplete="off">' +
-          '<button type="button" id="search-clear-btn" class="search-clear" aria-label="Limpiar búsqueda"' + (state.searchQuery ? '' : ' hidden') + '>' +
-            icon('x', 18) +
+        '<div class="inventory-toolbar">' +
+          '<div class="search-box">' +
+            '<span class="search-icon">' + icon('search', 18) + '</span>' +
+            '<input id="inventory-search" type="search" class="search-input" placeholder="Buscar nombre, SKU, ubicación…" value="' + escapeHtml(state.searchQuery) + '" autocomplete="off">' +
+            '<button type="button" id="search-clear-btn" class="search-clear" aria-label="Limpiar búsqueda"' + (state.searchQuery ? '' : ' hidden') + '>' +
+              icon('x', 18) +
+            '</button>' +
+          '</div>' +
+          '<button type="button" id="btn-open-scanner" class="btn-scan-primary" aria-label="Escanear código de barras o QR">' +
+            icon('scanLine', 19) +
+            '<span>Escanear</span>' +
           '</button>' +
         '</div>' +
 
@@ -707,6 +796,7 @@
 
     const searchInput = document.getElementById('inventory-search');
     const clearBtn = document.getElementById('search-clear-btn');
+    const scanBtn = document.getElementById('btn-open-scanner');
 
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
@@ -725,117 +815,130 @@
         renderInventoryListOnly();
       });
     }
+
+    if (scanBtn) {
+      scanBtn.addEventListener('click', () => openScannerModal({ mode: 'inventory' }));
+    }
   }
 
   /* ========================================================================
-     Pantalla 3 — Alertas (agrupadas por Proveedor + Pedir por WhatsApp)
+     Pantalla 3 — Alertas (Stock bajo por Proveedor + Próximos a caducar)
      ======================================================================== */
 
   function renderAlertas() {
     const alerts = Data.getAlertProducts(state.products);
     const outCount = alerts.filter((p) => p.stock <= 0).length;
+    const expiring = isTrackExpiryEnabled() ? Data.getExpiringProducts(state.products) : [];
 
-    if (!alerts.length) {
+    if (!alerts.length && !expiring.length) {
       els.mainContent.innerHTML =
         '<section class="view-section">' +
           '<div class="empty-state" style="margin-top:12px;">' +
             '<div class="empty-icon">' + icon('checkCircle', 26) + '</div>' +
             '<h2 class="empty-title">¡Todo el inventario está al día!</h2>' +
-            '<p class="empty-desc">No hay ningún producto agotado ni por debajo de su stock mínimo.</p>' +
+            '<p class="empty-desc">No hay productos agotados, bajo mínimos ni próximos a caducar.</p>' +
           '</div>' +
         '</section>';
       return;
     }
 
-    const groups = Data.groupAlertsBySupplier(alerts);
-    const summaryText =
-      alerts.length +
-      (alerts.length === 1 ? ' producto bajo mínimos' : ' productos bajo mínimos') +
-      (outCount > 0 ? ' (' + outCount + (outCount === 1 ? ' agotado)' : ' agotados)') : '') +
-      ' · ' +
-      groups.length +
-      (groups.length === 1 ? ' proveedor' : ' proveedores');
+    let stockSectionHtml = '';
+    if (alerts.length) {
+      const groups = Data.groupAlertsBySupplier(alerts);
+      const summaryText =
+        alerts.length +
+        (alerts.length === 1 ? ' producto bajo mínimos' : ' productos bajo mínimos') +
+        (outCount > 0 ? ' (' + outCount + (outCount === 1 ? ' agotado)' : ' agotados)') : '') +
+        ' · ' +
+        groups.length +
+        (groups.length === 1 ? ' proveedor' : ' proveedores');
 
-    const groupsHtml = groups
-      .map((g) => {
-        const waUrl = g.phone
-          ? Data.buildWhatsAppUrl(g.phone, g.supplierName, state.settings.businessName, g.products)
-          : '';
-        const itemCountLabel =
-          g.products.length + (g.products.length === 1 ? ' producto' : ' productos');
+      const groupsHtml = groups
+        .map((g) => {
+          const waUrl = g.phone
+            ? Data.buildWhatsAppUrl(g.phone, g.supplierName, state.settings.businessName, g.products)
+            : '';
+          const itemCountLabel =
+            g.products.length + (g.products.length === 1 ? ' producto' : ' productos');
 
-        const cardsHtml = g.products
-          .map((p) => {
-            const st = Data.getStockStatus(p);
-            const isOut = st.code === 'out';
-            const suggested = Data.getSuggestedOrderQty(p);
-            return (
-              '<article class="alert-card ' + (isOut ? 'is-out' : '') + '" data-edit-id="' + escapeHtml(p.id) + '">' +
-                '<div class="alert-card-head">' +
-                  '<div class="product-card-titles">' +
-                    '<h3 class="product-name">' + escapeHtml(p.nombre) + '</h3>' +
-                    '<div class="product-tags">' +
-                      (p.sku ? '<span class="sku-tag tabular">' + escapeHtml(p.sku) + '</span>' : '') +
-                      '<span class="cat-tag">' + escapeHtml(p.categoria || 'Otros') + '</span>' +
+          const cardsHtml = g.products
+            .map((p) => {
+              const st = Data.getStockStatus(p);
+              const isOut = st.code === 'out';
+              const suggested = Data.getSuggestedOrderQty(p);
+              const expPill = renderExpiryPillHtml(p);
+              return (
+                '<article class="alert-card ' + (isOut ? 'is-out' : '') + '" data-edit-id="' + escapeHtml(p.id) + '">' +
+                  '<div class="alert-card-head">' +
+                    '<div class="product-card-lead">' +
+                      renderProductThumbHtml(p, true) +
+                      '<div class="product-card-titles">' +
+                        '<h3 class="product-name">' + escapeHtml(p.nombre) + '</h3>' +
+                        '<div class="product-tags">' +
+                          (p.sku ? '<span class="sku-tag tabular">' + escapeHtml(p.sku) + '</span>' : '') +
+                          '<span class="cat-tag">' + escapeHtml(p.categoria || 'Otros') + '</span>' +
+                        '</div>' +
+                        (p.ubicacion
+                          ? '<div class="location-line">' + icon('mapPin', 13) + '<span>' + escapeHtml(p.ubicacion) + '</span></div>'
+                          : '') +
+                      '</div>' +
                     '</div>' +
-                    (p.ubicacion
-                      ? '<div class="location-line">' + icon('mapPin', 13) + '<span>' + escapeHtml(p.ubicacion) + '</span></div>'
-                      : '') +
+                    '<div class="badges-col">' +
+                      '<span class="badge ' + st.badgeClass + '"><span class="badge-dot"></span>' + st.label + '</span>' +
+                      expPill +
+                    '</div>' +
                   '</div>' +
-                  '<span class="badge ' + st.badgeClass + '"><span class="badge-dot"></span>' + st.label + '</span>' +
-                '</div>' +
 
-                '<div class="alert-card-foot">' +
-                  '<div class="alert-suggestion tabular">' +
-                    'Stock: <strong>' + p.stock + '</strong> / mín. ' + p.stockMinimo + ' uds<br>' +
-                    '<span>Pedir sugerido: <strong>' + suggested + ' uds</strong></span>' +
+                  '<div class="alert-card-foot">' +
+                    '<div class="alert-suggestion tabular">' +
+                      'Stock: <strong>' + p.stock + '</strong> / mín. ' + p.stockMinimo + ' uds<br>' +
+                      '<span>Pedir sugerido: <strong>' + suggested + ' uds</strong></span>' +
+                    '</div>' +
+                    '<button type="button" class="btn-restock" data-restock-id="' + escapeHtml(p.id) + '">' +
+                      icon('plus', 16) + '<span>Reponer</span>' +
+                    '</button>' +
                   '</div>' +
-                  '<button type="button" class="btn-restock" data-restock-id="' + escapeHtml(p.id) + '">' +
-                    icon('plus', 16) + '<span>Reponer</span>' +
-                  '</button>' +
-                '</div>' +
-              '</article>'
-            );
-          })
-          .join('');
+                '</article>'
+              );
+            })
+            .join('');
 
-        return (
-          '<section class="supplier-group">' +
-            '<div class="supplier-group-header">' +
-              '<div class="supplier-group-top">' +
-                '<div>' +
-                  '<div class="supplier-name-row">' +
-                    icon('truck', 17) +
-                    '<span>' + escapeHtml(g.supplierName) + '</span>' +
-                  '</div>' +
-                  '<div class="supplier-sub tabular">' +
-                    '<span>' + itemCountLabel + '</span>' +
-                    (g.phone ? '<span>· ' + escapeHtml(Data.formatPhoneDisplay(g.phone)) + '</span>' : '') +
+          return (
+            '<section class="supplier-group">' +
+              '<div class="supplier-group-header">' +
+                '<div class="supplier-group-top">' +
+                  '<div>' +
+                    '<div class="supplier-name-row">' +
+                      icon('truck', 17) +
+                      '<span>' + escapeHtml(g.supplierName) + '</span>' +
+                    '</div>' +
+                    '<div class="supplier-sub tabular">' +
+                      '<span>' + itemCountLabel + '</span>' +
+                      (g.phone ? '<span>· ' + escapeHtml(Data.formatPhoneDisplay(g.phone)) + '</span>' : '') +
+                    '</div>' +
                   '</div>' +
                 '</div>' +
+                (waUrl
+                  ? '<a class="btn-whatsapp btn-whatsapp-full" href="' + escapeHtml(waUrl) + '" target="_blank" rel="noopener noreferrer">' +
+                      icon('messageCircle', 18) +
+                      '<span>Pedir por WhatsApp</span>' +
+                    '</a>'
+                  : '<div class="supplier-no-phone">' +
+                      icon('phone', 15) +
+                      '<span>Añade un teléfono al proveedor en la ficha para pedir por WhatsApp</span>' +
+                    '</div>') +
               '</div>' +
-              (waUrl
-                ? '<a class="btn-whatsapp btn-whatsapp-full" href="' + escapeHtml(waUrl) + '" target="_blank" rel="noopener noreferrer">' +
-                    icon('messageCircle', 18) +
-                    '<span>Pedir por WhatsApp</span>' +
-                  '</a>'
-                : '<div class="supplier-no-phone">' +
-                    icon('phone', 15) +
-                    '<span>Añade un teléfono al proveedor en la ficha para pedir por WhatsApp</span>' +
-                  '</div>') +
-            '</div>' +
-            '<div class="supplier-products">' + cardsHtml + '</div>' +
-          '</section>'
-        );
-      })
-      .join('');
+              '<div class="supplier-products">' + cardsHtml + '</div>' +
+            '</section>'
+          );
+        })
+        .join('');
 
-    els.mainContent.innerHTML =
-      '<section class="view-section">' +
+      stockSectionHtml =
         '<div class="alerts-hero">' +
           '<div class="alerts-hero-top">' +
             '<div>' +
-              '<h2 class="alerts-hero-title">Reposición por proveedor</h2>' +
+              '<h2 class="alerts-hero-title">Stock bajo / Agotado</h2>' +
               '<p class="alerts-hero-sub">' + summaryText + '. Agotados siempre primero.</p>' +
             '</div>' +
           '</div>' +
@@ -844,7 +947,57 @@
             '<span>Copiar lista de pedido completa</span>' +
           '</button>' +
         '</div>' +
-        '<div class="supplier-stack">' + groupsHtml + '</div>' +
+        '<div class="supplier-stack">' + groupsHtml + '</div>';
+    }
+
+    let expirySectionHtml = '';
+    if (expiring.length) {
+      const expCardsHtml = expiring
+        .map((p) => {
+          const exp = Data.getExpiryStatus(p.fechaCaducidad);
+          const isExpired = exp && exp.code === 'expired';
+          return (
+            '<article class="expiry-card ' + (isExpired ? 'is-expired' : '') + '" data-edit-id="' + escapeHtml(p.id) + '">' +
+              '<div class="alert-card-head">' +
+                '<div class="product-card-lead">' +
+                  renderProductThumbHtml(p, true) +
+                  '<div class="product-card-titles">' +
+                    '<h3 class="product-name">' + escapeHtml(p.nombre) + '</h3>' +
+                    '<div class="product-tags">' +
+                      (p.sku ? '<span class="sku-tag tabular">' + escapeHtml(p.sku) + '</span>' : '') +
+                      '<span class="cat-tag tabular">' + p.stock + ' uds en stock</span>' +
+                    '</div>' +
+                    (p.ubicacion
+                      ? '<div class="location-line">' + icon('mapPin', 13) + '<span>' + escapeHtml(p.ubicacion) + '</span></div>'
+                      : '') +
+                  '</div>' +
+                '</div>' +
+                '<span class="badge ' + exp.badgeClass + '">' +
+                  icon('calendar', 12) + '<span>' + escapeHtml(exp.detailLabel) + '</span>' +
+                '</span>' +
+              '</div>' +
+              '<div class="alert-card-foot">' +
+                '<span class="alert-suggestion tabular">Fecha límite: <strong>' + escapeHtml(Data.formatDateEs(p.fechaCaducidad)) + '</strong></span>' +
+                '<span class="field-hint" style="font-weight:700;color:var(--indigo-600);">Tocar para revisar →</span>' +
+              '</div>' +
+            '</article>'
+          );
+        })
+        .join('');
+
+      expirySectionHtml =
+        '<div class="expiry-section">' +
+          '<div class="section-header" style="margin-top:4px;">' +
+            '<h2 class="section-title">' + icon('calendar', 17) + ' Próximos a caducar (' + expiring.length + ')</h2>' +
+          '</div>' +
+          '<div class="product-list">' + expCardsHtml + '</div>' +
+        '</div>';
+    }
+
+    els.mainContent.innerHTML =
+      '<section class="view-section">' +
+        stockSectionHtml +
+        expirySectionHtml +
       '</section>';
 
     const copyBtn = document.getElementById('btn-copy-order');
@@ -874,6 +1027,7 @@
     stock: 'Stock',
     stockMinimo: 'Mínimo',
     precioCoste: 'Precio',
+    fechaCaducidad: 'Caducidad',
     proveedor: 'Proveedor',
     telefonoProveedor: 'Teléfono',
     notas: 'Notas'
@@ -967,7 +1121,7 @@
 
           '<div class="settings-card">' +
             '<h3 class="settings-card-title">' + icon('upload', 19) + '<span>Subir inventario desde Excel (CSV)</span></h3>' +
-            '<p class="settings-card-desc">Importa cualquier archivo <strong>.csv</strong> de Excel o Google Sheets. StockApp detecta automáticamente las columnas (producto, SKU, categoría, stock, mínimo, precio, ubicación, proveedor y teléfono) y adapta tus filtros.</p>' +
+            '<p class="settings-card-desc">Importa cualquier archivo <strong>.csv</strong> de Excel o Google Sheets. StockApp detecta automáticamente las columnas (producto, SKU, categoría, stock, mínimo, precio, caducidad, ubicación, proveedor y teléfono) y adapta tus filtros.</p>' +
 
             '<label for="csv-file-input" id="csv-dropzone" class="csv-dropzone">' +
               '<input id="csv-file-input" class="csv-file-input" type="file" accept=".csv,text/csv,application/vnd.ms-excel,text/plain">' +
@@ -981,7 +1135,7 @@
 
           '<div class="settings-card">' +
             '<h3 class="settings-card-title">' + icon('fileSpreadsheet', 19) + '<span>Exportar inventario a Excel (CSV)</span></h3>' +
-            '<p class="settings-card-desc">Genera y descarga un archivo Excel (.csv) con todos tus productos, stock actual, valoración, ubicaciones, proveedores y teléfonos.</p>' +
+            '<p class="settings-card-desc">Genera y descarga un archivo Excel (.csv) con todos tus productos, stock, valoración, fecha de caducidad, ubicaciones, proveedores y teléfonos.</p>' +
             '<button type="button" id="btn-export-csv" class="btn btn-dark btn-full">' +
               icon('download', 18) +
               '<span>Generar y descargar CSV (Excel)</span>' +
@@ -1049,7 +1203,7 @@
   }
 
   /* ========================================================================
-     Pantalla 5 — Ajustes (protegidos con PIN + todas las opciones integradas)
+     Pantalla 5 — Ajustes (protegidos con PIN 1234 + Control de caducidades)
      ======================================================================== */
 
   function handlePinDigit(digit) {
@@ -1160,6 +1314,7 @@
     }
 
     const activeTpl = Data.getTemplate(state.settings.activeTemplate);
+    const expiryChecked = isTrackExpiryEnabled();
     const templatesHtml = Data.TEMPLATE_ORDER.map((id) => {
       const tpl = Data.TEMPLATES[id];
       const isActive = tpl.id === activeTpl.id;
@@ -1197,8 +1352,21 @@
           '</div>' +
 
           '<div class="settings-card">' +
+            '<div class="toggle-row">' +
+              '<div>' +
+                '<h3 class="settings-card-title" style="margin-bottom:4px;">' + icon('calendar', 18) + '<span>Control de caducidades</span></h3>' +
+                '<p class="settings-card-desc" style="margin-bottom:0;">Muestra fechas de caducidad, avisos de 15 días en tarjetas y la sección «Próximos a caducar» en Alertas.</p>' +
+              '</div>' +
+              '<label class="switch" aria-label="Activar o desactivar control de caducidades">' +
+                '<input id="toggle-track-expiry" type="checkbox"' + (expiryChecked ? ' checked' : '') + '>' +
+                '<span class="switch-slider"></span>' +
+              '</label>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="settings-card">' +
             '<h3 class="settings-card-title">' + icon('sparkles', 19) + '<span>Plantilla de negocio en 1 clic</span></h3>' +
-            '<p class="settings-card-desc">Cambia catálogo, categorías, ubicaciones, proveedores y alertas al instante según el comercio.</p>' +
+            '<p class="settings-card-desc">Cambia catálogo, categorías, ubicaciones, caducidades, proveedores y alertas al instante según el comercio.</p>' +
             '<div class="template-grid">' + templatesHtml + '</div>' +
           '</div>' +
 
@@ -1213,7 +1381,7 @@
 
           '<div class="settings-card">' +
             '<h3 class="settings-card-title">' + icon('smartphone', 19) + '<span>Instalar en iPhone y Android</span></h3>' +
-            '<p class="settings-card-desc">Usa StockApp a pantalla completa como app nativa:</p>' +
+            '<p class="settings-card-desc">Usa StockApp a pantalla completa como app nativa (100 % offline):</p>' +
             '<ul class="pwa-tip-list">' +
               '<li><strong>iPhone (Safari):</strong> pulsa <em>Compartir</em> → <em>«Añadir a pantalla de inicio»</em>.</li>' +
               '<li><strong>Android (Chrome):</strong> menú superior → <em>«Instalar aplicación»</em>.</li>' +
@@ -1237,6 +1405,13 @@
     if (inputName) {
       inputName.addEventListener('input', (e) => {
         updateBusinessName(e.target.value);
+      });
+    }
+
+    const expiryToggle = document.getElementById('toggle-track-expiry');
+    if (expiryToggle) {
+      expiryToggle.addEventListener('change', (e) => {
+        toggleTrackExpiry(e.target.checked);
       });
     }
 
@@ -1274,7 +1449,278 @@
   }
 
   /* ========================================================================
-     Modales / Bottom Sheets (Producto con Datos + Historial, Reponer, Reset)
+     Escáner de códigos de barras y QR (html5-qrcode)
+     ======================================================================== */
+
+  async function stopActiveScanner() {
+    if (!activeScanner) return;
+    const instance = activeScanner;
+    activeScanner = null;
+    try {
+      const st = typeof instance.getState === 'function' ? instance.getState() : 2;
+      if (st === 2 || st === 3) {
+        await instance.stop();
+      }
+    } catch (_) {}
+    try {
+      await instance.clear();
+    } catch (_) {}
+  }
+
+  function openScannerModal(options) {
+    const mode = (options && options.mode) || 'inventory';
+    const formDraft = options && options.draft ? options.draft : null;
+    const editingId = options && options.editingId ? options.editingId : null;
+
+    scannerLock = false;
+    state.modal = { type: 'scanner', mode };
+
+    openModal(
+      '<div class="modal-sheet">' +
+        '<div class="sheet-handle"></div>' +
+        '<div class="sheet-header">' +
+          '<h2 class="sheet-title">' + icon('scanLine', 19) + ' Escanear código</h2>' +
+          '<button type="button" class="sheet-close" id="btn-close-scanner" aria-label="Cerrar escáner">' + icon('x', 20) + '</button>' +
+        '</div>' +
+        '<div class="sheet-body">' +
+          '<div class="scanner-stage">' +
+            '<div class="scanner-reader-wrap" id="scanner-reader-wrap">' +
+              '<div id="qr-reader" class="scanner-reader"></div>' +
+            '</div>' +
+            '<p class="scanner-hint" id="scanner-hint">Apunta con la cámara trasera al código de barras o QR del producto.</p>' +
+            '<div id="scanner-error-zone"></div>' +
+            (mode === 'sku-fill'
+              ? '<button type="button" id="btn-back-to-form" class="btn btn-secondary btn-full">Volver a la ficha</button>'
+              : '') +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+
+    const closeBtn = document.getElementById('btn-close-scanner');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', async () => {
+        await stopActiveScanner();
+        if (mode === 'sku-fill') {
+          openProductModal(editingId, 'datos', formDraft);
+        } else {
+          closeModal();
+        }
+      });
+    }
+
+    const backBtn = document.getElementById('btn-back-to-form');
+    if (backBtn) {
+      backBtn.addEventListener('click', async () => {
+        await stopActiveScanner();
+        openProductModal(editingId, 'datos', formDraft);
+      });
+    }
+
+    startCameraScanner(mode, editingId, formDraft);
+  }
+
+  function showScannerError(message) {
+    const wrap = document.getElementById('scanner-reader-wrap');
+    const hint = document.getElementById('scanner-hint');
+    const errZone = document.getElementById('scanner-error-zone');
+    if (wrap) wrap.hidden = true;
+    if (hint) hint.hidden = true;
+    if (errZone) {
+      errZone.innerHTML =
+        '<div class="scanner-error-card">' +
+          icon('camera', 26) +
+          '<strong>No se pudo abrir la cámara</strong>' +
+          '<p>' + escapeHtml(message) + '</p>' +
+        '</div>';
+    }
+  }
+
+  async function startCameraScanner(mode, editingId, formDraft) {
+    await stopActiveScanner();
+
+    if (typeof window.Html5Qrcode === 'undefined') {
+      showScannerError('La librería del escáner no está disponible en este momento. Recarga la app con conexión una vez para guardarla en caché.');
+      return;
+    }
+
+    if (!window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+      showScannerError('El acceso a la cámara requiere abrir la app desde HTTPS (como tu enlace de Vercel) o en localhost.');
+      return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showScannerError('Tu navegador no permite acceso directo a la cámara desde esta vista.');
+      return;
+    }
+
+    const readerEl = document.getElementById('qr-reader');
+    if (!readerEl) return;
+
+    try {
+      const qr = new window.Html5Qrcode('qr-reader');
+      activeScanner = qr;
+
+      await qr.start(
+        { facingMode: 'environment' },
+        {
+          fps: 10,
+          qrbox: { width: 240, height: 150 },
+          aspectRatio: 1.333
+        },
+        async (decodedText) => {
+          if (scannerLock) return;
+          scannerLock = true;
+          const cleanCode = String(decodedText || '').trim();
+          if (navigator.vibrate) {
+            try { navigator.vibrate(60); } catch (_) {}
+          }
+          await stopActiveScanner();
+          handleDecodedBarcode(cleanCode, mode, editingId, formDraft);
+        },
+        () => {}
+      );
+    } catch (err) {
+      activeScanner = null;
+      const msg = String((err && (err.message || err.name)) || err || '');
+      if (/NotAllowed|Permission|denied/i.test(msg)) {
+        showScannerError('Has denegado el permiso de cámara. Actívalo en los ajustes del navegador (Safari o Chrome) y vuelve a intentarlo.');
+      } else if (/NotFound|DevicesNotFound/i.test(msg)) {
+        showScannerError('No se ha detectado ninguna cámara disponible en este dispositivo.');
+      } else {
+        showScannerError('No se ha podido iniciar la cámara trasera. Comprueba que ninguna otra app la esté usando.');
+      }
+    }
+  }
+
+  function handleDecodedBarcode(code, mode, editingId, formDraft) {
+    if (!code) {
+      closeModal();
+      return;
+    }
+
+    if (mode === 'sku-fill') {
+      const nextDraft = Object.assign({}, formDraft || {}, { sku: code.toUpperCase() });
+      openProductModal(editingId, 'datos', nextDraft);
+      showToast('Código leído: ' + code.toUpperCase());
+      return;
+    }
+
+    const normalized = code.toLowerCase();
+    const match = state.products.find(
+      (p) => (p.sku || '').trim().toLowerCase() === normalized
+    );
+
+    if (match) {
+      openQuickScanStockModal(match.id);
+    } else {
+      openScanNotFoundModal(code.toUpperCase());
+    }
+  }
+
+  function openQuickScanStockModal(productId) {
+    const product = state.products.find((p) => p.id === productId);
+    if (!product) {
+      closeModal();
+      return;
+    }
+    const st = Data.getStockStatus(product);
+    state.modal = { type: 'quick-scan', productId };
+
+    openModal(
+      '<div class="modal-sheet">' +
+        '<div class="sheet-handle"></div>' +
+        '<div class="sheet-header">' +
+          '<h2 class="sheet-title">Producto escaneado</h2>' +
+          '<button type="button" class="sheet-close" data-close-modal="1" aria-label="Cerrar">' + icon('x', 20) + '</button>' +
+        '</div>' +
+        '<div class="sheet-body">' +
+          '<div class="quick-scan-header">' +
+            renderProductThumbHtml(product, false) +
+            '<div style="min-width:0;flex:1;">' +
+              '<h3 class="product-name">' + escapeHtml(product.nombre) + '</h3>' +
+              '<div class="product-tags">' +
+                '<span class="sku-tag tabular">' + escapeHtml(product.sku) + '</span>' +
+                '<span class="badge ' + st.badgeClass + '">' + st.label + '</span>' +
+              '</div>' +
+              (product.ubicacion
+                ? '<div class="location-line">' + icon('mapPin', 13) + '<span>' + escapeHtml(product.ubicacion) + '</span></div>'
+                : '') +
+            '</div>' +
+          '</div>' +
+
+          '<div class="quick-scan-stepper">' +
+            '<button type="button" id="qs-minus" class="stepper-btn" aria-label="Restar 1 unidad"' + (product.stock <= 0 ? ' disabled' : '') + '>' +
+              icon('minus', 22) +
+            '</button>' +
+            '<div class="quick-scan-count tabular" id="qs-count">' +
+              product.stock +
+              '<span class="stepper-unit">uds (mín. ' + product.stockMinimo + ')</span>' +
+            '</div>' +
+            '<button type="button" id="qs-plus" class="stepper-btn stepper-btn-plus" aria-label="Sumar 1 unidad">' +
+              icon('plus', 22) +
+            '</button>' +
+          '</div>' +
+
+          '<div class="confirm-row">' +
+            '<button type="button" id="qs-open-full" class="btn btn-secondary">Ver ficha</button>' +
+            '<button type="button" id="qs-scan-again" class="btn btn-primary">' +
+              icon('scanLine', 17) + '<span>Escanear otro</span>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+
+    document.getElementById('qs-minus').addEventListener('click', () => {
+      adjustStock(product.id, -1, 'Salida por escáner');
+      openQuickScanStockModal(product.id);
+    });
+    document.getElementById('qs-plus').addEventListener('click', () => {
+      adjustStock(product.id, 1, 'Entrada por escáner');
+      openQuickScanStockModal(product.id);
+    });
+    document.getElementById('qs-open-full').addEventListener('click', () => {
+      openProductModal(product.id, 'datos');
+    });
+    document.getElementById('qs-scan-again').addEventListener('click', () => {
+      openScannerModal({ mode: 'inventory' });
+    });
+  }
+
+  function openScanNotFoundModal(code) {
+    state.modal = { type: 'scan-not-found', code };
+    openModal(
+      '<div class="modal-sheet">' +
+        '<div class="sheet-handle"></div>' +
+        '<div class="sheet-header">' +
+          '<h2 class="sheet-title">Código no encontrado</h2>' +
+          '<button type="button" class="sheet-close" data-close-modal="1" aria-label="Cerrar">' + icon('x', 20) + '</button>' +
+        '</div>' +
+        '<div class="sheet-body">' +
+          '<p style="margin:0 0 14px;font-size:0.9375rem;color:var(--slate-600);line-height:1.5;">No existe ningún producto con el código <strong class="sku-tag tabular">' + escapeHtml(code) + '</strong>. ¿Quieres crear un nuevo producto con este código?</p>' +
+          '<div class="sheet-actions" style="margin-top:8px;">' +
+            '<button type="button" id="btn-create-from-scan" class="btn btn-primary btn-full">' +
+              icon('plus', 18) + '<span>Crear nuevo producto con este código</span>' +
+            '</button>' +
+            '<button type="button" id="btn-rescan-code" class="btn btn-secondary btn-full">' +
+              icon('scanLine', 17) + '<span>Escanear otro código</span>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+
+    document.getElementById('btn-create-from-scan').addEventListener('click', () => {
+      openProductModal(null, 'datos', { sku: code });
+    });
+    document.getElementById('btn-rescan-code').addEventListener('click', () => {
+      openScannerModal({ mode: 'inventory' });
+    });
+  }
+
+  /* ========================================================================
+     Modales / Bottom Sheets (Producto con Fotos + Caducidad + Historial)
      ======================================================================== */
 
   function openModal(html) {
@@ -1284,20 +1730,21 @@
   }
 
   function closeModal() {
+    stopActiveScanner();
     state.modal = null;
     els.modalRoot.hidden = true;
     els.modalRoot.innerHTML = '';
     document.body.style.overflow = '';
   }
 
-  function openProductModal(productId, initialTab) {
+  function openProductModal(productId, initialTab, draftOverride) {
     const existing = productId ? state.products.find((p) => p.id === productId) : null;
     const isEdit = Boolean(existing);
     const activeModalTab = isEdit && initialTab === 'historial' ? 'historial' : 'datos';
     state.modal = { type: 'product', productId: existing ? existing.id : null, tab: activeModalTab };
 
     const cats = getActiveCategories();
-    const p = existing || {
+    const baseProduct = existing || {
       nombre: '',
       sku: '',
       categoria: cats[0] || 'Otros',
@@ -1307,9 +1754,12 @@
       precioCoste: '',
       proveedor: '',
       telefonoProveedor: '',
+      fechaCaducidad: '',
+      imagen: '',
       notas: '',
       movimientos: []
     };
+    const p = Object.assign({}, baseProduct, draftOverride || {});
 
     const movCount = Array.isArray(p.movimientos) ? p.movimientos.length : 0;
     const tabsHtml = isEdit
@@ -1326,7 +1776,7 @@
     let bodyHtml = '';
 
     if (activeModalTab === 'historial' && existing) {
-      const movs = Array.isArray(existing.movimientos) ? existing.movimientos : [];
+      const movs = Service.getMovements(state.products, existing.id);
       const movListHtml = movs.length
         ? '<div class="mov-list">' +
           movs
@@ -1419,9 +1869,44 @@
           '</div>'
         : '';
 
+      const vis = Data.getCategoryVisual(p.categoria);
+      const previewInner = p.imagen
+        ? '<img class="product-thumb-img" src="' + escapeHtml(p.imagen) + '" alt="Foto del producto">'
+        : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:' + vis.bg + ';color:' + vis.color + ';">' +
+            icon(vis.icon, 28) +
+          '</div>';
+
+      const expiryFieldHtml = isTrackExpiryEnabled()
+        ? '<div class="field">' +
+            '<label for="f-caducidad" class="field-label">Fecha de caducidad (opcional)</label>' +
+            '<input id="f-caducidad" name="fechaCaducidad" type="date" class="field-input tabular" value="' + escapeHtml(p.fechaCaducidad || '') + '">' +
+          '</div>'
+        : '';
+
       bodyHtml =
         waBannerHtml +
         '<form id="product-form" class="form-grid">' +
+          '<div class="photo-picker-row">' +
+            '<div id="photo-preview-box" class="photo-preview-box">' + previewInner + '</div>' +
+            '<div class="photo-picker-controls">' +
+              '<span class="field-label">Foto del producto (opcional)</span>' +
+              '<div class="photo-btn-group">' +
+                '<label class="btn-photo btn-photo-primary">' +
+                  icon('camera', 15) + '<span>Hacer foto</span>' +
+                  '<input id="input-photo-camera" type="file" accept="image/*" capture="environment" class="csv-file-input">' +
+                '</label>' +
+                '<label class="btn-photo">' +
+                  icon('image', 15) + '<span>Galería</span>' +
+                  '<input id="input-photo-gallery" type="file" accept="image/*" class="csv-file-input">' +
+                '</label>' +
+                '<button type="button" id="btn-remove-photo" class="btn-photo btn-photo-remove"' + (p.imagen ? '' : ' hidden') + '>' +
+                  icon('trash2', 14) + '<span>Quitar</span>' +
+                '</button>' +
+              '</div>' +
+              '<span class="field-hint">Se comprime automáticamente para ahorrar espacio.</span>' +
+            '</div>' +
+          '</div>' +
+
           '<div class="field">' +
             '<label for="f-nombre" class="field-label">Nombre del producto *</label>' +
             '<input id="f-nombre" name="nombre" type="text" class="field-input" required maxlength="80" placeholder="Ej. Llave inglesa ajustable 250mm" value="' + escapeHtml(p.nombre) + '">' +
@@ -1429,8 +1914,13 @@
 
           '<div class="form-row-2">' +
             '<div class="field">' +
-              '<label for="f-sku" class="field-label">Código / SKU</label>' +
-              '<input id="f-sku" name="sku" type="text" class="field-input" maxlength="24" placeholder="Ej. HER-024" value="' + escapeHtml(p.sku) + '">' +
+              '<label for="f-sku" class="field-label">SKU / Código de barras</label>' +
+              '<div class="sku-input-row">' +
+                '<input id="f-sku" name="sku" type="text" class="field-input" maxlength="32" placeholder="Ej. HER-024" value="' + escapeHtml(p.sku) + '">' +
+                '<button type="button" id="btn-scan-sku" class="btn-scan-inline" title="Escanear código" aria-label="Escanear código de barras">' +
+                  icon('scanLine', 18) +
+                '</button>' +
+              '</div>' +
             '</div>' +
             '<div class="field">' +
               '<label for="f-categoria" class="field-label">Categoría</label>' +
@@ -1440,7 +1930,7 @@
 
           '<div class="field">' +
             '<label for="f-ubicacion" class="field-label">Ubicación en el almacén</label>' +
-            '<input id="f-ubicacion" name="ubicacion" type="text" class="field-input" maxlength="60" placeholder="Ej. Pasillo 2 - Estantería B, Mostrador…"' + ' value="' + escapeHtml(p.ubicacion) + '">' +
+            '<input id="f-ubicacion" name="ubicacion" type="text" class="field-input" maxlength="60" placeholder="Ej. Pasillo 2 - Estantería B, Mostrador…" value="' + escapeHtml(p.ubicacion) + '">' +
           '</div>' +
 
           '<div class="form-row-2">' +
@@ -1454,9 +1944,12 @@
             '</div>' +
           '</div>' +
 
-          '<div class="field">' +
-            '<label for="f-precio" class="field-label">Precio de coste (€) *</label>' +
-            '<input id="f-precio" name="precioCoste" type="number" inputmode="decimal" min="0" step="0.01" class="field-input tabular" required placeholder="0.00" value="' + escapeHtml(p.precioCoste) + '">' +
+          '<div class="form-row-2">' +
+            '<div class="field">' +
+              '<label for="f-precio" class="field-label">Precio de coste (€) *</label>' +
+              '<input id="f-precio" name="precioCoste" type="number" inputmode="decimal" min="0" step="0.01" class="field-input tabular" required placeholder="0.00" value="' + escapeHtml(p.precioCoste) + '">' +
+            '</div>' +
+            expiryFieldHtml +
           '</div>' +
 
           '<div class="form-divider">' + icon('truck', 14) + '<span>Proveedor y WhatsApp</span></div>' +
@@ -1474,7 +1967,7 @@
 
           '<div class="field">' +
             '<label for="f-notas" class="field-label">Notas internas</label>' +
-            '<textarea id="f-notas" name="notas" class="field-textarea" maxlength="220" placeholder="Ej. Pedido mínimo, formato de caja, caducidad…">' + escapeHtml(p.notas) + '</textarea>' +
+            '<textarea id="f-notas" name="notas" class="field-textarea" maxlength="220" placeholder="Ej. Pedido mínimo, formato de caja, lote…">' + escapeHtml(p.notas) + '</textarea>' +
           '</div>' +
 
           '<div class="sheet-actions">' +
@@ -1505,7 +1998,6 @@
       '</div>'
     );
 
-    // Cambio entre pestañas Datos / Historial
     if (isEdit) {
       els.modalRoot.querySelectorAll('[data-modal-tab]').forEach((tabBtn) => {
         tabBtn.addEventListener('click', () => {
@@ -1514,7 +2006,6 @@
       });
     }
 
-    // Lógica pestaña Historial
     const movForm = document.getElementById('movement-form');
     if (movForm && existing) {
       let movDir = 'out';
@@ -1559,9 +2050,99 @@
       });
     }
 
-    // Lógica pestaña Datos
     const form = document.getElementById('product-form');
     if (form) {
+      let currentImage = p.imagen || '';
+      const previewBox = document.getElementById('photo-preview-box');
+      const removePhotoBtn = document.getElementById('btn-remove-photo');
+      const catSelect = document.getElementById('f-categoria');
+
+      function refreshPhotoPreview() {
+        if (!previewBox) return;
+        if (currentImage) {
+          previewBox.innerHTML = '<img class="product-thumb-img" src="' + escapeHtml(currentImage) + '" alt="Foto del producto">';
+        } else {
+          const v = Data.getCategoryVisual(catSelect ? catSelect.value : p.categoria);
+          previewBox.innerHTML =
+            '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:' + v.bg + ';color:' + v.color + ';">' +
+              icon(v.icon, 28) +
+            '</div>';
+        }
+        if (removePhotoBtn) {
+          removePhotoBtn.hidden = !currentImage;
+        }
+      }
+
+      async function onPhotoChosen(file) {
+        if (!file) return;
+        try {
+          currentImage = await compressProductImage(file);
+          refreshPhotoPreview();
+          showToast('Foto añadida y comprimida');
+        } catch (err) {
+          showToast((err && err.message) || 'No se pudo procesar la imagen', 'info');
+        }
+      }
+
+      const camInput = document.getElementById('input-photo-camera');
+      const galInput = document.getElementById('input-photo-gallery');
+      if (camInput) {
+        camInput.addEventListener('change', (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (f) onPhotoChosen(f);
+          e.target.value = '';
+        });
+      }
+      if (galInput) {
+        galInput.addEventListener('change', (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (f) onPhotoChosen(f);
+          e.target.value = '';
+        });
+      }
+      if (removePhotoBtn) {
+        removePhotoBtn.addEventListener('click', () => {
+          currentImage = '';
+          refreshPhotoPreview();
+        });
+      }
+      if (catSelect) {
+        catSelect.addEventListener('change', () => {
+          if (!currentImage) refreshPhotoPreview();
+        });
+      }
+
+      function readFormDraft() {
+        const fd = new FormData(form);
+        return {
+          nombre: String(fd.get('nombre') || ''),
+          sku: String(fd.get('sku') || ''),
+          categoria: String(fd.get('categoria') || cats[0] || 'Otros'),
+          ubicacion: String(fd.get('ubicacion') || ''),
+          stock: fd.get('stock'),
+          stockMinimo: fd.get('stockMinimo'),
+          precioCoste: fd.get('precioCoste'),
+          fechaCaducidad: isTrackExpiryEnabled()
+            ? String(fd.get('fechaCaducidad') || '')
+            : (p.fechaCaducidad || ''),
+          proveedor: String(fd.get('proveedor') || ''),
+          telefonoProveedor: String(fd.get('telefonoProveedor') || ''),
+          notas: String(fd.get('notas') || ''),
+          imagen: currentImage
+        };
+      }
+
+      const scanSkuBtn = document.getElementById('btn-scan-sku');
+      if (scanSkuBtn) {
+        scanSkuBtn.addEventListener('click', () => {
+          openScannerModal({
+            mode: 'sku-fill',
+            editingId: existing ? existing.id : null,
+            draft: readFormDraft()
+          });
+        });
+      }
+
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const fd = new FormData(form);
@@ -1575,6 +2156,10 @@
           stock: Math.max(0, parseInt(fd.get('stock'), 10) || 0),
           stockMinimo: Math.max(0, parseInt(fd.get('stockMinimo'), 10) || 0),
           precioCoste: Math.max(0, parseFloat(String(fd.get('precioCoste') || '0').replace(',', '.')) || 0),
+          fechaCaducidad: isTrackExpiryEnabled()
+            ? String(fd.get('fechaCaducidad') || '').trim()
+            : (p.fechaCaducidad || ''),
+          imagen: currentImage,
           proveedor: String(fd.get('proveedor') || '').trim(),
           telefonoProveedor: Data.sanitizePhone(fd.get('telefonoProveedor')),
           notas: String(fd.get('notas') || '').trim()
@@ -1711,8 +2296,10 @@
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
+    window.addEventListener('online', () => updateOfflineBanner(true));
+    window.addEventListener('offline', () => updateOfflineBanner(false));
+
     els.mainContent.addEventListener('click', (e) => {
-      // No interceptar enlaces externos de WhatsApp
       if (e.target.closest('a[href]')) {
         return;
       }
@@ -1807,6 +2394,7 @@
 
   function init() {
     bindGlobalEvents();
+    updateOfflineBanner(false);
     updateGlobalChrome();
     renderActiveTab();
     registerServiceWorker();

@@ -1,6 +1,8 @@
-# Scripts locales solo para Windows (no necesarios en Vercel)
+# Scripts locales y archivos de arquitectura/backend no necesarios en el CDN estático
 iniciar-demo.bat
 iniciar-demo.ps1
+supabase
+src
 
 # Archivos del sistema / editor
 .DS_Store

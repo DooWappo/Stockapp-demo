@@ -6,11 +6,54 @@
   'use strict';
 
   const STORAGE_KEYS = {
-    PRODUCTS: 'stockapp_demo_products_v2',
-    SETTINGS: 'stockapp_demo_settings_v2'
+    PRODUCTS: 'stockapp_demo_products_v3',
+    SETTINGS: 'stockapp_demo_settings_v3'
   };
 
   const MOVEMENT_REASONS = ['Venta', 'Reposición', 'Rotura', 'Otro'];
+  const EXPIRY_WARNING_DAYS = 15;
+
+  function offsetDateIso(daysFromToday) {
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() + daysFromToday);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return yyyy + '-' + mm + '-' + dd;
+  }
+
+  /**
+   * Icono y paleta visual diferenciada por categoría cuando el producto no tiene foto.
+   */
+  const CATEGORY_VISUALS = {
+    Herramientas: { icon: 'wrench', bg: '#eef2ff', color: '#4f46e5' },
+    Consumibles: { icon: 'layers', bg: '#f1f5f9', color: '#475569' },
+    Electricidad: { icon: 'zap', bg: '#fef3c7', color: '#b45309' },
+    Otros: { icon: 'package', bg: '#f1f5f9', color: '#64748b' },
+
+    Coloración: { icon: 'droplet', bg: '#fce7f3', color: '#be185d' },
+    'Cuidado capilar': { icon: 'sparkles', bg: '#f3e8ff', color: '#7e22ce' },
+    Estética: { icon: 'heart', bg: '#ffe4e6', color: '#e11d48' },
+    Desechables: { icon: 'package', bg: '#ccfbf1', color: '#0f766e' },
+
+    'Café y té': { icon: 'coffee', bg: '#fef3c7', color: '#92400e' },
+    'Lácteos y bebidas': { icon: 'droplet', bg: '#e0f2fe', color: '#0369a1' },
+    'Para llevar': { icon: 'shoppingBag', bg: '#d1fae5', color: '#047857' },
+    Despensa: { icon: 'layers', bg: '#ffedd5', color: '#c2410c' },
+
+    'Lubricantes y fluidos': { icon: 'droplet', bg: '#fef3c7', color: '#b45309' },
+    Frenos: { icon: 'disc', bg: '#fee2e2', color: '#b91c1c' },
+    'Iluminación y batería': { icon: 'zap', bg: '#fef9c3', color: '#a16207' },
+    'Filtros y recambios': { icon: 'wrench', bg: '#dbeafe', color: '#1d4ed8' }
+  };
+
+  function getCategoryVisual(category) {
+    if (category && CATEGORY_VISUALS[category]) {
+      return CATEGORY_VISUALS[category];
+    }
+    return { icon: 'package', bg: '#eef2ff', color: '#4f46e5' };
+  }
 
   function makeSeedMovements(list) {
     const now = Date.now();
@@ -81,6 +124,7 @@
           precioCoste: 3.95,
           proveedor: 'Suministros Ibérica',
           telefonoProveedor: '34611223344',
+          expiryOffsetDays: 9,
           notas: 'Caducidad 12 meses · Revisar lote al reponer',
           seedMovs: [
             { minutesAgo: 240, delta: -2, stockResultante: 2, motivo: 'Venta' },
@@ -235,6 +279,7 @@
           precioCoste: 4.6,
           proveedor: 'Cosmética Pro Salón',
           telefonoProveedor: '34644556677',
+          expiryOffsetDays: 120,
           notas: 'Tono base muy demandado · Sin amoníaco',
           seedMovs: [
             { minutesAgo: 70, delta: -2, stockResultante: 0, motivo: 'Venta' },
@@ -252,6 +297,7 @@
           precioCoste: 5.2,
           proveedor: 'Cosmética Pro Salón',
           telefonoProveedor: '34644556677',
+          expiryOffsetDays: 6,
           notas: 'Uso diario en mezclas de coloración',
           seedMovs: [
             { minutesAgo: 210, delta: -1, stockResultante: 2, motivo: 'Venta' }
@@ -313,6 +359,7 @@
           precioCoste: 13.5,
           proveedor: 'Cosmética Pro Salón',
           telefonoProveedor: '34644556677',
+          expiryOffsetDays: 12,
           notas: 'También se vende formato cliente en recepción',
           seedMovs: [
             { minutesAgo: 1500, delta: 6, stockResultante: 9, motivo: 'Reposición' }
@@ -342,6 +389,7 @@
           precioCoste: 1.95,
           proveedor: 'Estética Levante',
           telefonoProveedor: '34666778899',
+          expiryOffsetDays: -3,
           notas: 'Pieles sensibles · Calentador estándar'
         },
         {
@@ -438,6 +486,7 @@
           precioCoste: 16.9,
           proveedor: 'Tostadores Artesanos S.L.',
           telefonoProveedor: '34688990011',
+          expiryOffsetDays: 95,
           notas: 'Entrega martes y viernes · Pedido mín. 6 kg',
           seedMovs: [
             { minutesAgo: 90, delta: -2, stockResultante: 3, motivo: 'Venta' },
@@ -455,6 +504,7 @@
           precioCoste: 1.55,
           proveedor: 'Distribuciones Lácteas Norte',
           telefonoProveedor: '34699001122',
+          expiryOffsetDays: 11,
           notas: 'Espuma cremosa · Alta demanda desayunos',
           seedMovs: [
             { minutesAgo: 165, delta: -4, stockResultante: 5, motivo: 'Venta' }
@@ -471,6 +521,7 @@
           precioCoste: 0.92,
           proveedor: 'Distribuciones Lácteas Norte',
           telefonoProveedor: '34699001122',
+          expiryOffsetDays: 4,
           notas: 'Cajas de 12 bricks · Rotar FIFO',
           seedMovs: [
             { minutesAgo: 1100, delta: 24, stockResultante: 28, motivo: 'Reposición' }
@@ -539,6 +590,7 @@
           precioCoste: 7.8,
           proveedor: 'Tostadores Artesanos S.L.',
           telefonoProveedor: '34688990011',
+          expiryOffsetDays: -2,
           notas: 'Para chocolate a la taza y moka'
         },
         {
@@ -657,6 +709,7 @@
           precioCoste: 6.75,
           proveedor: 'Frenos & Chasis Ibérica',
           telefonoProveedor: '34623456789',
+          expiryOffsetDays: 13,
           notas: 'Purgado cada 2 años recomendado'
         },
         {
@@ -740,7 +793,13 @@
     return tpl.products.map((p) => {
       const copy = Object.assign({}, p);
       copy.movimientos = makeSeedMovements(p.seedMovs);
+      copy.imagen = copy.imagen || '';
+      copy.fechaCaducidad =
+        typeof p.expiryOffsetDays === 'number'
+          ? offsetDateIso(p.expiryOffsetDays)
+          : (p.fechaCaducidad || '');
       delete copy.seedMovs;
+      delete copy.expiryOffsetDays;
       return copy;
     });
   }
@@ -750,7 +809,8 @@
     return {
       businessName: tpl.businessName,
       activeTemplate: tpl.id,
-      categories: tpl.categories.slice()
+      categories: tpl.categories.slice(),
+      trackExpiry: true
     };
   }
 
@@ -767,6 +827,8 @@
         precioCoste: 0,
         proveedor: '',
         telefonoProveedor: '',
+        fechaCaducidad: '',
+        imagen: '',
         notas: '',
         movimientos: []
       },
@@ -793,7 +855,8 @@
         categories:
           Array.isArray(parsed && parsed.categories) && parsed.categories.length
             ? parsed.categories
-            : tpl.categories.slice()
+            : tpl.categories.slice(),
+        trackExpiry: parsed && typeof parsed.trackExpiry === 'boolean' ? parsed.trackExpiry : true
       };
     } catch (_) {
       return buildDefaultSettings(DEFAULT_TEMPLATE_ID);
@@ -829,7 +892,10 @@
   function saveProducts(products) {
     try {
       localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(products));
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function applyTemplate(templateId) {
@@ -855,6 +921,77 @@
       return { code: 'low', label: 'Stock bajo', badgeClass: 'badge-warning' };
     }
     return { code: 'ok', label: 'OK', badgeClass: 'badge-success' };
+  }
+
+  function parseIsoDateLocal(isoStr) {
+    if (!isoStr || typeof isoStr !== 'string') return null;
+    const m = isoStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function getExpiryStatus(fechaCaducidad) {
+    const target = parseIsoDateLocal(fechaCaducidad);
+    if (!target) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diffDays = Math.round((target.getTime() - today.getTime()) / 86400000);
+
+    if (diffDays < 0) {
+      return {
+        code: 'expired',
+        days: diffDays,
+        label: 'Caducado',
+        detailLabel:
+          Math.abs(diffDays) === 1
+            ? 'Caducó ayer'
+            : 'Caducó hace ' + Math.abs(diffDays) + ' días',
+        badgeClass: 'badge-danger'
+      };
+    }
+    if (diffDays <= EXPIRY_WARNING_DAYS) {
+      return {
+        code: 'soon',
+        days: diffDays,
+        label: diffDays === 0 ? 'Caduca hoy' : 'Caduca en ' + diffDays + (diffDays === 1 ? ' día' : ' días'),
+        detailLabel:
+          diffDays === 0
+            ? 'Caduca hoy'
+            : 'Caduca en ' + diffDays + (diffDays === 1 ? ' día' : ' días'),
+        badgeClass: 'badge-warning'
+      };
+    }
+    return {
+      code: 'ok',
+      days: diffDays,
+      label: formatDateEs(fechaCaducidad),
+      detailLabel: 'Vence el ' + formatDateEs(fechaCaducidad),
+      badgeClass: 'badge-success'
+    };
+  }
+
+  function getExpiringProducts(products) {
+    return products
+      .filter((p) => {
+        const exp = getExpiryStatus(p.fechaCaducidad);
+        return exp && (exp.code === 'expired' || exp.code === 'soon');
+      })
+      .sort((a, b) => {
+        const ea = getExpiryStatus(a.fechaCaducidad);
+        const eb = getExpiryStatus(b.fechaCaducidad);
+        return (ea ? ea.days : 9999) - (eb ? eb.days : 9999);
+      });
+  }
+
+  function formatDateEs(isoStr) {
+    const d = parseIsoDateLocal(isoStr);
+    if (!d) return isoStr || '';
+    return new Intl.DateTimeFormat('es-ES', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    }).format(d);
   }
 
   function getSuggestedOrderQty(product) {
@@ -1015,6 +1152,7 @@
       'Estado',
       'Precio coste (€)',
       'Valor en stock (€)',
+      'Fecha de caducidad',
       'Proveedor',
       'Teléfono',
       'Notas'
@@ -1036,6 +1174,7 @@
         status,
         cost,
         total,
+        p.fechaCaducidad || '',
         p.proveedor || '',
         p.telefonoProveedor || '',
         p.notas || ''
@@ -1209,6 +1348,11 @@
         includes: ['telef', 'whatsapp', 'movil', 'phone', 'tlf']
       },
       {
+        field: 'fechaCaducidad',
+        exact: ['fecha de caducidad', 'fecha caducidad', 'caducidad', 'vencimiento', 'expiry', 'expiration'],
+        includes: ['caduc', 'vencim', 'expir']
+      },
+      {
         field: 'notas',
         exact: ['notas', 'nota', 'observaciones', 'comentarios', 'detalle', 'notes'],
         includes: ['nota', 'observ', 'coment', 'detall']
@@ -1245,6 +1389,17 @@
     });
 
     return map;
+  }
+
+  function normalizeCsvDate(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (dmy) {
+      return dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');
+    }
+    return '';
   }
 
   function parseAndAdaptCsv(text) {
@@ -1323,6 +1478,8 @@
         precioCoste: precioVal,
         proveedor: getVal('proveedor').slice(0, 60),
         telefonoProveedor: sanitizePhone(getVal('telefonoProveedor')),
+        fechaCaducidad: normalizeCsvDate(getVal('fechaCaducidad')),
+        imagen: '',
         notas: getVal('notas').slice(0, 220),
         movimientos: [
           {
@@ -1372,6 +1529,7 @@
     DEFAULT_TEMPLATE_ID,
     MOVEMENT_REASONS,
     getTemplate,
+    getCategoryVisual,
     loadSettings,
     saveSettings,
     loadProducts,
@@ -1379,6 +1537,9 @@
     applyTemplate,
     resetCurrentTemplate,
     getStockStatus,
+    getExpiryStatus,
+    getExpiringProducts,
+    formatDateEs,
     getSuggestedOrderQty,
     getAlertProducts,
     groupAlertsBySupplier,
